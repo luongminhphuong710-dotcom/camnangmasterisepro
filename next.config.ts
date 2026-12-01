@@ -42,6 +42,7 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "res.cloudinary.com" },
       { protocol: "https", hostname: "cafefcdn.com" },
       { protocol: "https", hostname: "i2-vnexpress.vnecdn.net" },
+      { protocol: "https", hostname: "images2.thanhnien.vn" },
     ],
   },
 };
