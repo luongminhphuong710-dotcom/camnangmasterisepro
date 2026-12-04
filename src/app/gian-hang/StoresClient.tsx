@@ -7,6 +7,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseE
 import { StoreCard } from "@/components/StoreCard";
 import type { SiteData, Store } from "@/lib/site-types";
 import { getCategoryFromList, getProjectFromData, normalize } from "@/lib/site-utils";
+import { CONSIGN_APARTMENT_URL } from "@/lib/site-links";
+import { ListingLeadDialog } from "@/components/ListingLeadDialog";
 import {
   LISTING_SORT_OPTIONS,
   RENT_CATEGORY_ID,
@@ -393,6 +395,37 @@ export function StoresClient({ data, initialCategory = "all", initialProjectId =
           </button>
         ))}
       </div>
+
+      {isListingView ? (
+        <div className="mb-4 grid gap-3 rounded-lg border border-masterise-line bg-masterise-soft p-4 md:grid-cols-[1fr_auto] md:items-center">
+          <div>
+            <p className="font-semibold text-masterise-ink">
+              {category === RENT_CATEGORY_ID ? "Có căn hộ muốn cho thuê?" : "Có căn hộ muốn chuyển nhượng?"} Ký gửi miễn phí trên Cẩm nang Masterise.
+            </p>
+            <p className="body-text mt-1 text-sm">Chưa thấy căn phù hợp? Để lại nhu cầu, Cẩm nang Masterise sẽ tìm và kết nối giúp bạn.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <a className="primary-button" href={CONSIGN_APARTMENT_URL} target="_blank" rel="noreferrer">
+              <Building2 size={16} aria-hidden />
+              Ký gửi căn hộ
+            </a>
+            <ListingLeadDialog
+              triggerClassName="secondary-button"
+              triggerLabel={
+                <>
+                  <Search size={16} aria-hidden />
+                  Đăng ký tìm căn
+                </>
+              }
+              title="Đăng ký tìm căn"
+              description="Cho chúng tôi biết bạn cần căn thế nào, Cẩm nang Masterise sẽ gửi các căn phù hợp."
+              defaultNeed={category === RENT_CATEGORY_ID ? "Thuê" : "Mua"}
+              projects={projects.map((project) => ({ id: project.id, name: project.name }))}
+              defaultProjectId={projectId === "all" ? "" : projectId}
+            />
+          </div>
+        </div>
+      ) : null}
 
       {isListingView ? (
         <div className="mb-8 grid gap-3 rounded-lg border border-masterise-line bg-white p-4 md:grid-cols-[1fr_auto] md:items-center">

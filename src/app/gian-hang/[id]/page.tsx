@@ -8,12 +8,14 @@ import {
   Info,
   Map,
   MapPin,
+  MessageCircle,
   Navigation,
   Phone,
   Star,
   TicketPercent,
   type LucideIcon,
 } from "lucide-react";
+import { ListingLeadDialog } from "@/components/ListingLeadDialog";
 import { StoreBreadcrumb } from "@/components/StoreBreadcrumb";
 import { StoreCard } from "@/components/StoreCard";
 import { StorePhoneContact } from "@/components/StorePhoneContact";
@@ -238,6 +240,24 @@ export default async function StoreDetailPage({ params }: StorePageProps) {
               ) : null}
             </div>
 
+            {isListing ? (
+              <div className="mt-5 grid gap-2">
+                <ListingLeadDialog
+                  triggerClassName="primary-button w-full"
+                  triggerLabel={
+                    <>
+                      <MessageCircle size={17} aria-hidden />
+                      Nhận thông tin căn này
+                    </>
+                  }
+                  title="Nhận thông tin căn này"
+                  description={`${store.name} · ${formatListingPrice(store)}. Để lại số điện thoại, Cẩm nang Masterise sẽ liên hệ và kết nối bạn với chủ nhà.`}
+                  storeId={store.id}
+                />
+                <p className="text-xs leading-5 text-masterise-muted">Thông tin chủ nhà được bảo mật. Cẩm nang Masterise kết nối trực tiếp cho bạn.</p>
+              </div>
+            ) : null}
+
             <div className={`mt-5 grid gap-3 ${store.phone.trim() ? "grid-cols-2" : "grid-cols-1"}`}>
               <StorePhoneContact storeName={store.name} phone={store.phone} />
 
@@ -390,6 +410,24 @@ export default async function StoreDetailPage({ params }: StorePageProps) {
                 </span>
               ) : null}
             </div>
+
+            {isListing ? (
+              <div className="mt-5 grid gap-2">
+                <ListingLeadDialog
+                  triggerClassName="primary-button w-full"
+                  triggerLabel={
+                    <>
+                      <MessageCircle size={17} aria-hidden />
+                      Nhận thông tin căn này
+                    </>
+                  }
+                  title="Nhận thông tin căn này"
+                  description={`${store.name} · ${formatListingPrice(store)}. Để lại số điện thoại, Cẩm nang Masterise sẽ liên hệ và kết nối bạn với chủ nhà.`}
+                  storeId={store.id}
+                />
+                <p className="text-xs leading-5 text-masterise-muted">Thông tin chủ nhà được bảo mật. Cẩm nang Masterise kết nối trực tiếp cho bạn.</p>
+              </div>
+            ) : null}
 
             <div className={`mt-5 grid gap-3 ${store.phone.trim() ? "grid-cols-2" : "grid-cols-1"}`}>
               <StorePhoneContact storeName={store.name} phone={store.phone} />

@@ -5,7 +5,15 @@ import { NextResponse, type NextRequest } from "next/server";
 import { uploadCmsImage } from "@/lib/cloudinary";
 import { db } from "@/lib/db/client";
 import { ensureStoreListingColumns } from "@/lib/db/listing-columns";
-import { isListingCategory } from "@/lib/listings";
+import { listLeadsAfter } from "@/lib/db/listing-leads";
+import {
+  LISTING_CATEGORIES,
+  LISTING_DIRECTION_OPTIONS,
+  LISTING_FURNITURE_OPTIONS,
+  LISTING_UNIT_TYPES,
+  formatListingPrice,
+  isListingCategory,
+} from "@/lib/listings";
 import { projects, siteSettings, storeCategories, stores } from "@/lib/db/schema";
 import { normalize, slugify } from "@/lib/site-utils";
 
@@ -40,7 +48,18 @@ type StoreInput = {
   mapUrl?: unknown;
   images?: unknown;
   voucher?: { code?: unknown; description?: unknown; expires?: unknown } | null;
+  /** Rental / resale listings (BĐS Sheet): apartment details. */
+  listing?: {
+    unitType?: unknown;
+    price?: unknown;
+    area?: unknown;
+    furniture?: unknown;
+    direction?: unknown;
+    legalStatus?: unknown;
+  } | null;
 };
+
+const CONSIGN_FORM_SETTING = "bds-consign-form-url";
 
 type Marker = { storeId?: string; publishedAt?: string };
 type StoreVoucherRow = { code: string; title?: string; description: string; expires: string; redeemCount?: number };
@@ -52,6 +71,7 @@ export async function GET(request: NextRequest) {
     const action = request.nextUrl.searchParams.get("action");
     if (action === "options") return json(await loadOptions());
     if (action === "list") return json(await listStores());
+    if (action === "leads") return json(await loadLeads(request));
     throw statusError("Action không hợp lệ.", 404);
   } catch (error) {
     return errorResponse(error);
@@ -68,10 +88,53 @@ export async function POST(request: NextRequest) {
     if (action === "unpublish") return await handleUnpublish(request);
     if (action === "options") return json(await loadOptions());
     if (action === "list") return json(await listStores());
+    if (action === "consign-form") return await handleConsignForm(request);
     throw statusError("Action không hợp lệ.", 404);
   } catch (error) {
     return errorResponse(error);
   }
+}
+
+// New customer leads for the BĐS Sheet ("Khách hàng"), oldest first, after the
+// last sequence number the Apps Script has already copied.
+async function loadLeads(request: NextRequest) {
+  const after = Math.max(0, Number.parseInt(request.nextUrl.searchParams.get("after") || "0", 10) || 0);
+  const rows = await listLeadsAfter(after);
+  return {
+    leads: rows.map((row) => ({
+      seq: Number(row.seq),
+      createdAt: toIso(String(row.created_at)),
+      storeId: row.store_id || "",
+      storeName: row.store_name || "",
+      storeUrl: row.store_id ? `https://www.camnangmasterise.vn/gian-hang/${encodeURIComponent(row.store_id)}` : "",
+      category: row.category === LISTING_CATEGORIES[0].id ? "Cho thuê" : row.category ? "Chuyển nhượng" : "",
+      projectId: row.project_id || "",
+      projectName: row.project_name || "",
+      unitType: row.unit_type || "",
+      price: row.price ?? null,
+      priceLabel: row.price ? formatListingPrice({ category: row.category || "", price: row.price }) : "",
+      need: row.need || "",
+      budget: row.budget || "",
+      name: row.name,
+      phone: row.phone,
+      message: row.message || "",
+      pageUrl: row.page_url || "",
+    })),
+  };
+}
+
+// The BĐS Apps Script reports the consignment Form link once it has created the
+// Form; /ky-gui-can-ho redirects there.
+async function handleConsignForm(request: NextRequest) {
+  const body = (await request.json()) as { url?: unknown };
+  const url = safeUrl(cleanText(body.url, 500));
+  if (!/^https:\/\/(forms\.gle|docs\.google\.com\/forms)\//.test(url)) throw statusError("Link Form không hợp lệ.", 400);
+  const now = new Date().toISOString();
+  await db
+    .insert(siteSettings)
+    .values({ key: CONSIGN_FORM_SETTING, value: { url }, updatedAt: now })
+    .onConflictDoUpdate({ target: siteSettings.key, set: { value: { url }, updatedAt: now } });
+  return json({ ok: true, url });
 }
 
 async function loadOptions() {
@@ -84,6 +147,16 @@ async function loadOptions() {
       // Rental / resale listings are managed in the CMS, not via the store form.
       .filter((row) => !["all", "unassigned"].includes(row.id.trim()) && !isListingCategory(row.id.trim()))
       .map((row) => ({ id: row.id.trim(), label: row.label.trim() })),
+    // Choices for the BĐS consignment Form ("Ký gửi căn hộ").
+    listing: {
+      categories: LISTING_CATEGORIES.map((item) => ({
+        id: item.id,
+        label: categoryRows.find((row) => row.id.trim() === item.id)?.label.trim() || item.label,
+      })),
+      unitTypes: [...LISTING_UNIT_TYPES],
+      furniture: [...LISTING_FURNITURE_OPTIONS],
+      directions: [...LISTING_DIRECTION_OPTIONS],
+    },
   };
 }
 
@@ -197,6 +270,7 @@ async function handlePublish(request: NextRequest) {
   const imageUrls = await resolveImages(input.images, storeId);
   const projectId = project.id.trim();
   const now = new Date().toISOString();
+  const isListing = isListingCategory(category.id.trim());
   const values = {
     name,
     projectId,
@@ -204,12 +278,15 @@ async function handlePublish(request: NextRequest) {
     image: imageUrls[0] || existing?.image || project.image || "",
     images: imageUrls.length ? imageUrls : existing?.images || [],
     floor: cleanText(input.floor, 240),
-    hours: cleanText(input.hours, 80) || "08:00 - 20:00",
+    hours: isListing ? cleanText(input.hours, 80) : cleanText(input.hours, 80) || "08:00 - 20:00",
     phone: cleanText(input.phone, 40),
     note: cleanText(input.note, 400),
     mapEmbedUrl: (await toMapEmbed(cleanText(input.mapUrl, 2000))) || existing?.mapEmbedUrl || "",
-    detailContent: resolveDetail(existing?.detailContent || "", name, project.name.trim(), cleanText(input.detail, 20000), cleanText(input.website, 500)),
-    vouchers: resolveVouchers(existing?.vouchers || [], input.voucher),
+    detailContent: isListing
+      ? resolveListingDetail(existing?.detailContent || "", cleanText(input.detail, 20000))
+      : resolveDetail(existing?.detailContent || "", name, project.name.trim(), cleanText(input.detail, 20000), cleanText(input.website, 500)),
+    vouchers: isListing ? [] : resolveVouchers(existing?.vouchers || [], input.voucher),
+    ...(isListing ? listingValues(input.listing) : {}),
     updatedAt: now,
   };
 
@@ -372,6 +449,51 @@ function resolveDetail(existingHtml: string, name: string, projectName: string, 
     return existingHtml;
   }
   return buildDetailHtml(name, projectName, detail, website);
+}
+
+// Listing details from the BĐS Sheet. Numbers accept "15000000", "15.000.000",
+// "15 triệu", "5,2 tỷ" and "65,5" (m²).
+function listingValues(value: StoreInput["listing"]) {
+  const input = value || {};
+  const pick = (raw: unknown, allowed: readonly string[]) => {
+    const text = cleanText(raw, 60);
+    return allowed.find((item) => normalize(item) === normalize(text)) || text || null;
+  };
+  return {
+    unitType: pick(input.unitType, LISTING_UNIT_TYPES),
+    price: parseVnAmount(input.price, true),
+    area: parseVnAmount(input.area, false),
+    furniture: pick(input.furniture, LISTING_FURNITURE_OPTIONS),
+    direction: pick(input.direction, LISTING_DIRECTION_OPTIONS),
+    legalStatus: cleanText(input.legalStatus, 200) || null,
+  };
+}
+
+function parseVnAmount(raw: unknown, isMoney: boolean) {
+  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0 ? raw : null;
+  const text = normalize(cleanText(raw, 60)).replace(/\s+/g, "");
+  if (!text) return null;
+  const unit = isMoney ? (/ty/.test(text) ? 1_000_000_000 : /trieu|tr\b|tr$/.test(text) ? 1_000_000 : 1) : 1;
+  const numberPart = text.match(/\d[\d.,]*/)?.[0] || "";
+  const plain = /^\d{1,3}([.,]\d{3})+$/.test(numberPart)
+    ? numberPart.replace(/[.,]/g, "")
+    : numberPart.replace(",", ".");
+  const number = Number(plain) * unit;
+  if (!Number.isFinite(number) || number <= 0) return null;
+  return isMoney ? Math.round(number) : Math.round(number * 10) / 10;
+}
+
+function resolveListingDetail(existingHtml: string, detail: string) {
+  if (existingHtml && sameText(htmlToText(existingHtml), detail)) return existingHtml;
+  const paragraphs = detail
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => `<p>${escapeHtml(line)}</p>`);
+  paragraphs.push(
+    "<p>Để xem nhà hoặc hỏi thêm về căn này, bấm <strong>Nhận thông tin căn này</strong>. Cẩm nang Masterise sẽ liên hệ và kết nối bạn với chủ nhà.</p>",
+  );
+  return paragraphs.join("");
 }
 
 function htmlToText(html: string) {
