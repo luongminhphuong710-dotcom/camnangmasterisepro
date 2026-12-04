@@ -4,6 +4,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
 import { uploadCmsImage } from "@/lib/cloudinary";
 import { db } from "@/lib/db/client";
+import { ensureStoreListingColumns } from "@/lib/db/listing-columns";
 import { cmsUsers, newsItems, projects, siteSettings, storeCategories, stores } from "@/lib/db/schema";
 import {
   isLocalDemoMode,
@@ -160,7 +161,9 @@ export async function DELETE(request: NextRequest) {
 
 async function saveSiteData(data: { stores?: unknown; projects?: unknown; storeCategories?: unknown; newsItems?: unknown; homeSettings?: unknown }) {
   const cleanedData = repairTextTree(data);
-  const incomingStores = trimIdentifierFields(Array.isArray(cleanedData.stores) ? cleanedData.stores : [], ["id", "projectId", "category"]);
+  const incomingStores = trimIdentifierFields(Array.isArray(cleanedData.stores) ? cleanedData.stores : [], ["id", "projectId", "category"]).map(
+    normalizeListingFields,
+  );
   const incomingProjects = trimIdentifierFields(Array.isArray(cleanedData.projects) ? cleanedData.projects : [], ["id"]);
   const incomingCategories = trimIdentifierFields(Array.isArray(cleanedData.storeCategories) ? cleanedData.storeCategories : [], ["id"]);
   const incomingNewsItems = trimIdentifierFields(Array.isArray(cleanedData.newsItems) ? cleanedData.newsItems : [], ["id", "projectId"]);
@@ -286,6 +289,7 @@ async function ensureProjectColumns() {
       ADD COLUMN IF NOT EXISTS map_embed_url text,
       ADD COLUMN IF NOT EXISTS overview_items jsonb NOT NULL DEFAULT '[]'::jsonb
   `);
+  await ensureStoreListingColumns();
 }
 
 async function ensureSiteSettingsTable() {
@@ -296,6 +300,36 @@ async function ensureSiteSettingsTable() {
       updated_at timestamp with time zone
     )
   `);
+}
+
+// Listing fields arrive from the CMS form as strings or numbers; the price and
+// area columns are numeric, so empty or invalid values become null.
+function normalizeListingFields<T extends Record<string, unknown>>(store: T): T {
+  const toNumber = (value: unknown) => {
+    if (value === null || value === undefined || value === "") return null;
+    let number: number;
+    if (typeof value === "number") {
+      number = value;
+    } else {
+      const text = String(value).replace(/\s/g, "");
+      // "15.000.000" / "15,000,000" are thousands separators; "65,5" is a decimal comma.
+      number = /^\d{1,3}([.,]\d{3})+$/.test(text) ? Number(text.replace(/[.,]/g, "")) : Number(text.replace(",", "."));
+    }
+    return Number.isFinite(number) && number > 0 ? number : null;
+  };
+  const toText = (value: unknown) => {
+    const text = typeof value === "string" ? value.trim() : "";
+    return text || null;
+  };
+  return {
+    ...store,
+    unitType: toText(store.unitType),
+    price: toNumber(store.price),
+    area: toNumber(store.area),
+    furniture: toText(store.furniture),
+    direction: toText(store.direction),
+    legalStatus: toText(store.legalStatus),
+  };
 }
 
 function buildConflictUpdateSet(table: Parameters<typeof getTableColumns>[0]) {

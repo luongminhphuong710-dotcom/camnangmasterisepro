@@ -43,6 +43,13 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { camnangData } from "@/lib/data";
+import {
+  LISTING_DIRECTION_OPTIONS,
+  LISTING_FURNITURE_OPTIONS,
+  LISTING_UNIT_TYPES,
+  formatListingPrice,
+  isListingCategory,
+} from "@/lib/listings";
 
 const CMS_API = "/api/cms";
 const SESSION_KEY = "camnangCmsSession";
@@ -110,6 +117,7 @@ type FieldConfig = {
     | "array"
     | "vouchers"
     | "reviews"
+    | "price"
     | "image"
     | "smallimage"
     | "gallery"
@@ -2283,11 +2291,20 @@ function StoreEditSections({
     isAnonymous: true,
     images: [],
   });
-  const sections = [
+  const isListing = isListingCategory(stringValue(item.category));
+  const allSections = [
     {
       title: "Thông tin cơ bản",
-      description: "Tên gian hàng, đường dẫn, dự án, danh mục, hình ảnh, vị trí, liên hệ và bản đồ nhúng.",
+      description: isListing
+        ? "Tiêu đề tin, đường dẫn, dự án, danh mục (Cho thuê / Chuyển nhượng), hình ảnh căn hộ, vị trí, liên hệ và bản đồ nhúng."
+        : "Tên gian hàng, đường dẫn, dự án, danh mục, hình ảnh, vị trí, liên hệ và bản đồ nhúng.",
       keys: ["images", "name", "id", "projectId", "category", "floor", "hours", "phone", "mapEmbedUrl", "note"],
+    },
+    {
+      title: "Thông tin căn hộ",
+      description: "Loại căn và giá dùng để lọc, sắp xếp trên trang Cho thuê / Chuyển nhượng. Giá nhập bằng đồng.",
+      keys: ["unitType", "price", "area", "furniture", "direction", "legalStatus"],
+      listingOnly: true,
     },
     {
       title: "Thông tin chi tiết",
@@ -2299,6 +2316,7 @@ function StoreEditSections({
       description: "Quản lý mã ưu đãi, điều kiện sử dụng và số người đã redeem.",
       keys: ["vouchers"],
       isVoucherSection: true,
+      serviceOnly: true,
     },
     {
       title: "Đánh giá",
@@ -2306,8 +2324,14 @@ function StoreEditSections({
       keys: ["reviews"],
       withReviewStats: true,
       isReviewSection: true,
+      serviceOnly: true,
     },
   ];
+  // Listing fields only make sense for rental / resale posts; vouchers and
+  // reviews only for shops and services.
+  const sections = allSections.filter((section) =>
+    isListing ? !("serviceOnly" in section && section.serviceOnly) : !("listingOnly" in section && section.listingOnly),
+  );
 
   function openCreateVoucher() {
     setVoucherDraft({
@@ -2871,6 +2895,29 @@ function FieldEditor({
           onChange={(nextValue) => onChange(nextValue)}
         />
       </div>
+    );
+  }
+
+  if (field.type === "price") {
+    const price = typeof value === "number" ? value : numberValue(stringValue(value));
+    return (
+      <label className={className}>
+        {field.label}
+        <input
+          className={inputClass}
+          type="number"
+          min={0}
+          step={100000}
+          inputMode="numeric"
+          disabled={disabled}
+          value={price ?? ""}
+          onChange={(event) => onChange(numberValue(event.target.value))}
+        />
+        <small className="text-xs font-semibold leading-5 text-masterise-primary">
+          Hiển thị: {formatListingPrice({ category: stringValue(item.category), price })}
+        </small>
+        {field.helper ? <small className="text-xs font-normal leading-5 text-masterise-muted">{field.helper}</small> : null}
+      </label>
     );
   }
 
@@ -4154,6 +4201,17 @@ function fieldsFor(section: NavKey, data: SiteData): FieldConfig[] {
       { key: "detailContent", label: "Thông tin chi tiết", type: "richtext", full: true },
       { key: "vouchers", label: "Thông tin ưu đãi", type: "vouchers", full: true },
       { key: "reviews", label: "Danh sách đánh giá", type: "reviews", full: true },
+      { key: "unitType", label: "Loại căn", type: "select", options: listingSelectOptions(LISTING_UNIT_TYPES) },
+      {
+        key: "price",
+        label: "Giá (đồng)",
+        type: "price",
+        helper: "Cho thuê: giá mỗi tháng, ví dụ 15000000. Chuyển nhượng: tổng giá, ví dụ 5200000000. Bỏ trống = Giá liên hệ.",
+      },
+      { key: "area", label: "Diện tích (m²)", type: "number", min: 0, step: 0.1 },
+      { key: "furniture", label: "Nội thất", type: "select", options: listingSelectOptions(LISTING_FURNITURE_OPTIONS) },
+      { key: "direction", label: "Hướng ban công", type: "select", options: listingSelectOptions(LISTING_DIRECTION_OPTIONS) },
+      { key: "legalStatus", label: "Pháp lý / tình trạng", type: "text", helper: "Ví dụ: Sổ hồng lâu dài, HĐMB, đang có khách thuê…" },
     ];
   }
 
@@ -4423,6 +4481,10 @@ function projectSegmentOptions(data: SiteData) {
   return uniqueStrings(data.projects.map((project) => stringValue(project.segment)))
     .filter(Boolean)
     .map((segment) => ({ value: segment, label: segment }));
+}
+
+function listingSelectOptions(values: readonly string[]) {
+  return [{ value: "", label: "Chưa chọn" }, ...values.map((value) => ({ value, label: value }))];
 }
 
 function categoryOptions(data: SiteData) {

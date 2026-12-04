@@ -19,11 +19,13 @@ type StoreBreadcrumbProps = {
   projectName?: string;
   categoryId: string;
   categoryLabel: string;
+  /** Rental / resale listing: go back to that tab ("Cho thuê tại …"), not to all shops. */
+  isListing?: boolean;
 };
 
-export function StoreBreadcrumb({ storeId, storeName, projectId, projectName, categoryId, categoryLabel }: StoreBreadcrumbProps) {
+export function StoreBreadcrumb({ storeId, storeName, projectId, projectName, categoryId, categoryLabel, isListing = false }: StoreBreadcrumbProps) {
   const router = useRouter();
-  const projectListUrl = buildStoresListUrl({ projectId });
+  const projectListUrl = buildStoresListUrl({ projectId, category: isListing ? categoryId : undefined });
   const categoryListUrl = buildStoresListUrl({ projectId, category: categoryId });
   const rememberedList = useSyncExternalStore(subscribeToNothing, getRememberedStoresList, getNoRememberedList);
   const rememberedListProject = rememberedList ? new URLSearchParams(rememberedList.split("?")[1] ?? "").get("project") : null;
@@ -49,7 +51,8 @@ export function StoreBreadcrumb({ storeId, storeName, projectId, projectName, ca
     router.back();
   }
 
-  const backLabel = projectName && backTargetsThisProject ? `Gian hàng tại ${projectName}` : "Quay lại danh sách gian hàng";
+  const listLabel = isListing ? categoryLabel : "Gian hàng";
+  const backLabel = projectName && backTargetsThisProject ? `${listLabel} tại ${projectName}` : `Quay lại danh sách ${isListing ? "tin" : "gian hàng"}`;
 
   return (
     <div className="mb-3 grid gap-2">

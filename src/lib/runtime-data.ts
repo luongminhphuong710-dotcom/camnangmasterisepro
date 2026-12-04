@@ -5,6 +5,7 @@ import { unstable_cache } from "next/cache";
 import { db } from "@/lib/db/client";
 import { newsItems, projects, siteSettings, storeCategories, stores } from "@/lib/db/schema";
 import newsQueue from "@/content/news-queue.json";
+import { ensureStoreListingColumns } from "@/lib/db/listing-columns";
 import { camnangData } from "@/lib/data";
 import { getLocalDemoSiteData, isLocalDemoMode } from "@/lib/local-demo-store";
 import type { NewsItem, Project, SiteData, SiteHomeSettings, Store, StoreCategory } from "@/lib/site-types";
@@ -114,6 +115,7 @@ async function ensureProjectColumns() {
       ADD COLUMN IF NOT EXISTS map_embed_url text,
       ADD COLUMN IF NOT EXISTS overview_items jsonb NOT NULL DEFAULT '[]'::jsonb
   `);
+  await ensureStoreListingColumns();
   await clearOldStorePhoneOnce();
   await importQueuedNews();
 }
@@ -317,6 +319,12 @@ function toStoreShape(row: typeof stores.$inferSelect): Store {
     detailContent: row.detailContent ?? undefined,
     vouchers: row.vouchers ?? undefined,
     reviews: row.reviews ?? undefined,
+    unitType: row.unitType?.trim() || undefined,
+    price: row.price ?? undefined,
+    area: row.area ?? undefined,
+    furniture: row.furniture?.trim() || undefined,
+    direction: row.direction?.trim() || undefined,
+    legalStatus: row.legalStatus?.trim() || undefined,
     createdAt: row.createdAt ?? undefined,
     updatedAt: row.updatedAt ?? undefined,
   };

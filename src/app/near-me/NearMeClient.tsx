@@ -1,5 +1,6 @@
 "use client";
 
+import { isListingCategory } from "@/lib/listings";
 import Link from "next/link";
 import { Search, SlidersHorizontal, Store as StoreIcon, Target } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -26,7 +27,8 @@ export function NearMeClient({ initialData = camnangData }: { initialData?: Site
   const [isSuggestionOpen, setIsSuggestionOpen] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
 
-  const categoryOptions = storeCategories.map((item) => ({ value: item.id, label: item.label }));
+  // "Gần tôi" is for shops and services; rental / resale listings live on /gian-hang.
+  const categoryOptions = storeCategories.filter((item) => !isListingCategory(item.id)).map((item) => ({ value: item.id, label: item.label }));
 
   const storeSuggestions = useMemo(() => {
     const text = normalize(query);
@@ -50,7 +52,7 @@ export function NearMeClient({ initialData = camnangData }: { initialData?: Site
         return { store, project, distance };
       })
       .filter(({ store, project, distance }) => {
-        if (!project) return false;
+        if (!project || isListingCategory(store.category)) return false;
         const matchesRadius = !location || distance === null || distance <= Number(radius);
         const matchesCategory = category === "all" || store.category === category;
         return matchesRadius && matchesCategory;

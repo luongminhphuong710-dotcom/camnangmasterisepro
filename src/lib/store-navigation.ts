@@ -29,11 +29,17 @@ export function buildStoresListUrl({
   category,
   query,
   page,
+  unitType,
+  sort,
 }: {
   projectId?: string;
   category?: string;
   query?: string;
   page?: number;
+  /** Rental / resale listings: unit type filter ("2PN"…). */
+  unitType?: string;
+  /** Rental / resale listings: "price-asc" | "price-desc" (default "newest" is omitted). */
+  sort?: string;
 }) {
   const params = new URLSearchParams();
   // "all" is written explicitly so a deliberate "all projects" choice is not
@@ -41,6 +47,8 @@ export function buildStoresListUrl({
   if (projectId) params.set("project", projectId);
   if (category && category !== "all") params.set("category", category);
   if (query?.trim()) params.set("q", query.trim());
+  if (unitType && unitType !== "all") params.set("unit", unitType);
+  if (sort && sort !== "newest") params.set("sort", sort);
   if (page && page > 1) params.set("page", String(page));
   const search = params.toString();
   return search ? `/gian-hang?${search}` : "/gian-hang";

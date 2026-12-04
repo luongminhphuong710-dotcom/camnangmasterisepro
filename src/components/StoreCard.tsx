@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { Building2, Clock3, Eye, MapPin, Star } from "lucide-react";
+import { BedDouble, Building2, Clock3, Eye, MapPin, Ruler, Star } from "lucide-react";
 import { fallbackImage as staticFallbackImage, storeCategories as staticStoreCategories } from "@/lib/data";
 import type { Project, Store, StoreCategory } from "@/lib/site-types";
 import { StorePhoneContact } from "@/components/StorePhoneContact";
 import { getCategoryFromList, shortText } from "@/lib/site-utils";
+import { formatListingArea, formatListingPrice, isListingCategory } from "@/lib/listings";
 
 type StoreCardProps = {
   store: Store;
@@ -26,6 +27,8 @@ export function StoreCard({
   const category = getCategoryFromList(storeCategories, store.category);
   const distanceLabel = typeof distance === "number" ? `${distance.toFixed(1)} km` : null;
   const reviewStats = getStoreReviewStats(store);
+  const isListing = isListingCategory(store.category);
+  const areaLabel = isListing ? formatListingArea(store.area) : "";
 
   return (
     <article className="store-card group relative flex h-full flex-col">
@@ -42,6 +45,7 @@ export function StoreCard({
         <div>
           <span className="tag mb-2">{category.label}</span>
           <h3 className="store-card-title">{store.name}</h3>
+          {isListing ? <p className="mt-2 text-lg font-semibold leading-tight text-masterise-primary">{formatListingPrice(store)}</p> : null}
           {project ? (
             <span className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-masterise-muted">
               <Building2 size={14} aria-hidden />
@@ -58,11 +62,28 @@ export function StoreCard({
                 {distanceLabel}
               </span>
             ) : null}
-            <span>
-              <Clock3 size={14} aria-hidden />
-              {store.hours}
-            </span>
-            {reviewStats.count > 0 ? (
+            {isListing ? (
+              <>
+                {store.unitType ? (
+                  <span>
+                    <BedDouble size={14} aria-hidden />
+                    {store.unitType}
+                  </span>
+                ) : null}
+                {areaLabel ? (
+                  <span>
+                    <Ruler size={14} aria-hidden />
+                    {areaLabel}
+                  </span>
+                ) : null}
+              </>
+            ) : store.hours ? (
+              <span>
+                <Clock3 size={14} aria-hidden />
+                {store.hours}
+              </span>
+            ) : null}
+            {!isListing && reviewStats.count > 0 ? (
               <strong>
                 <Star size={14} aria-hidden />
                 {reviewStats.rating.toFixed(1)}/5 ({reviewStats.count})

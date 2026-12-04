@@ -4,6 +4,8 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
 import { uploadCmsImage } from "@/lib/cloudinary";
 import { db } from "@/lib/db/client";
+import { ensureStoreListingColumns } from "@/lib/db/listing-columns";
+import { isListingCategory } from "@/lib/listings";
 import { projects, siteSettings, storeCategories, stores } from "@/lib/db/schema";
 import { normalize, slugify } from "@/lib/site-utils";
 
@@ -46,6 +48,7 @@ type StoreVoucherRow = { code: string; title?: string; description: string; expi
 export async function GET(request: NextRequest) {
   try {
     requireSecret(request);
+    await ensureStoreListingColumns();
     const action = request.nextUrl.searchParams.get("action");
     if (action === "options") return json(await loadOptions());
     if (action === "list") return json(await listStores());
@@ -58,6 +61,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     requireSecret(request);
+    await ensureStoreListingColumns();
     const action = request.nextUrl.searchParams.get("action");
     if (action === "upload-image") return await handleUpload(request);
     if (action === "publish") return await handlePublish(request);
@@ -77,7 +81,8 @@ async function loadOptions() {
       .map((row) => ({ id: row.id.trim(), name: row.name.trim(), region: row.region }))
       .sort((a, b) => a.name.localeCompare(b.name, "vi")),
     categories: categoryRows
-      .filter((row) => !["all", "unassigned"].includes(row.id.trim()))
+      // Rental / resale listings are managed in the CMS, not via the store form.
+      .filter((row) => !["all", "unassigned"].includes(row.id.trim()) && !isListingCategory(row.id.trim()))
       .map((row) => ({ id: row.id.trim(), label: row.label.trim() })),
   };
 }
@@ -98,7 +103,9 @@ async function listStores() {
   const projectName = new Map(projectRows.map((row) => [row.id.trim(), row.name.trim()]));
   const categoryLabel = new Map(categoryRows.map((row) => [row.id.trim(), row.label.trim()]));
   return {
+    // The review Sheet manages shops and services; rental / resale listings are CMS-only.
     stores: storeRows
+      .filter((row) => !isListingCategory(row.category.trim()))
       .map((row) => {
         const reviews = Array.isArray(row.reviews) ? row.reviews.filter((review) => review?.name && review?.comment) : [];
         const voucher = Array.isArray(row.vouchers) ? row.vouchers[0] : undefined;

@@ -1,4 +1,4 @@
-import { integer, jsonb, pgTable, real, text, timestamp } from "drizzle-orm/pg-core";
+import { doublePrecision, integer, jsonb, pgTable, real, text, timestamp } from "drizzle-orm/pg-core";
 
 export const storeCategories = pgTable("store_categories", {
   id: text("id").primaryKey(),
@@ -47,6 +47,13 @@ export const stores = pgTable("stores", {
   detailContent: text("detail_content"),
   vouchers: jsonb("vouchers").$type<StoreVoucher[]>(),
   reviews: jsonb("reviews").$type<StoreReview[]>(),
+  // Rental / resale listing fields (categories "cho-thue" and "chuyen-nhuong").
+  unitType: text("unit_type"),
+  price: doublePrecision("price"),
+  area: real("area"),
+  furniture: text("furniture"),
+  direction: text("direction"),
+  legalStatus: text("legal_status"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" }),
 });

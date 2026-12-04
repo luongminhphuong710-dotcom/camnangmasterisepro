@@ -64,6 +64,15 @@ export type Store = {
   detailContent?: string;
   vouchers?: readonly StoreVoucher[];
   reviews?: readonly StoreReview[];
+  /** Rental / resale listings only (categories "cho-thue", "chuyen-nhuong"). */
+  unitType?: string;
+  /** Price in VND: monthly rent for "cho-thue", total price for "chuyen-nhuong". */
+  price?: number;
+  /** Area in m². */
+  area?: number;
+  furniture?: string;
+  direction?: string;
+  legalStatus?: string;
   createdAt?: string;
   updatedAt?: string;
 };

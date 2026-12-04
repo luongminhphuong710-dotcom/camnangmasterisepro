@@ -2,11 +2,20 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Building2, ChevronDown, ChevronLeft, ChevronRight, Search, Store as StoreIcon, X } from "lucide-react";
+import { ArrowDownUp, ArrowLeftRight, Building2, ChevronDown, ChevronLeft, ChevronRight, KeyRound, Search, Store as StoreIcon, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
 import { StoreCard } from "@/components/StoreCard";
 import type { SiteData, Store } from "@/lib/site-types";
 import { getCategoryFromList, getProjectFromData, normalize } from "@/lib/site-utils";
+import {
+  LISTING_SORT_OPTIONS,
+  RENT_CATEGORY_ID,
+  isListingCategory,
+  isListingSort,
+  listingPrice,
+  sortUnitTypes,
+  type ListingSort,
+} from "@/lib/listings";
 import {
   buildStoresListUrl,
   clearOpenedFromList,
@@ -32,12 +41,17 @@ export function StoresClient({ data, initialCategory = "all", initialProjectId =
   const urlProjectId = searchParams.get("project") || initialProjectId;
   const urlQuery = searchParams.get("q") || "";
   const urlPage = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
+  const urlUnitType = searchParams.get("unit") || "all";
+  const urlSort = searchParams.get("sort");
 
   const { fallbackImage, projects, storeCategories, stores } = data;
   const visibleStoreCategories = useMemo(
     () => storeCategories.filter((category) => !isHiddenClientCategory(category.id, category.label)),
     [storeCategories],
   );
+  // Shops and services first; rental / resale listings as their own group.
+  const serviceCategories = visibleStoreCategories.filter((category) => !isListingCategory(category.id));
+  const listingCategories = visibleStoreCategories.filter((category) => isListingCategory(category.id));
   const visibleStores = useMemo(
     () => stores.filter((store) => !isHiddenClientCategory(store.category, getCategoryFromList(storeCategories, store.category).label)),
     [storeCategories, stores],
@@ -57,6 +71,9 @@ export function StoresClient({ data, initialCategory = "all", initialProjectId =
   const [query, setQuery] = useState(urlQuery);
   const [projectQuery, setProjectQuery] = useState("");
   const [page, setPage] = useState(urlPage);
+  const [unitType, setUnitType] = useState(urlUnitType);
+  const [sort, setSort] = useState<ListingSort>(isListingSort(urlSort) ? urlSort : "newest");
+  const isListingView = isListingCategory(category);
   const [isProjectOpen, setIsProjectOpen] = useState(false);
   const [isSuggestionOpen, setIsSuggestionOpen] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
@@ -96,10 +113,11 @@ export function StoresClient({ data, initialCategory = "all", initialProjectId =
         const project = getProjectFromData(data, store.projectId);
         if (!project) return false;
         const matchesProject = projectId === "all" || project.id === projectId;
-        const matchesCategory = category === "all" || store.category === category;
+        // "Tất cả" means all shops and services; listings have their own tabs.
+        const matchesCategory = category === "all" ? !isListingCategory(store.category) : store.category === category;
         const storeCategory = getCategoryFromList(storeCategories, store.category);
         const searchText = normalize(
-          [store.name, store.note, store.floor, store.hours, storeCategory.label, project.name, project.location, project.city].join(" "),
+          [store.name, store.note, store.floor, store.hours, store.unitType, storeCategory.label, project.name, project.location, project.city].join(" "),
         );
         const matchesQuery = !tokens.length || tokens.every((token) => searchText.includes(token));
         return matchesProject && matchesCategory && matchesQuery;
@@ -107,9 +125,30 @@ export function StoresClient({ data, initialCategory = "all", initialProjectId =
       .sort((a, b) => storeRating(b) - storeRating(a));
   }, [category, data, projectId, query, storeCategories, visibleStores]);
 
-  const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
+  // Unit types offered as filter chips: only those present in the current
+  // project and listing tab, so a chip never leads to an empty list.
+  const unitTypeOptions = useMemo(
+    () => (isListingView ? sortUnitTypes(items.map((store) => store.unitType?.trim() || "")) : []),
+    [isListingView, items],
+  );
+  const activeUnitType = isListingView && unitTypeOptions.includes(unitType) ? unitType : "all";
+
+  const results = useMemo(() => {
+    if (!isListingView) return items;
+    const filtered = activeUnitType === "all" ? items : items.filter((store) => store.unitType?.trim() === activeUnitType);
+    if (sort === "newest") return [...filtered].sort((a, b) => listingTime(b) - listingTime(a));
+    // Price sorts: listings without a price ("Giá liên hệ") go last.
+    return [...filtered].sort((a, b) => {
+      const priceA = listingPrice(a);
+      const priceB = listingPrice(b);
+      if (priceA === null || priceB === null) return priceA === null ? (priceB === null ? 0 : 1) : -1;
+      return sort === "price-asc" ? priceA - priceB : priceB - priceA;
+    });
+  }, [activeUnitType, isListingView, items, sort]);
+
+  const pageCount = Math.max(1, Math.ceil(results.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const visibleItems = items.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const visibleItems = results.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   function updateProject(value: string) {
     setProjectId(value);
@@ -119,6 +158,17 @@ export function StoresClient({ data, initialCategory = "all", initialProjectId =
 
   function updateCategory(value: string) {
     setCategory(value);
+    setUnitType("all");
+    setPage(1);
+  }
+
+  function updateUnitType(value: string) {
+    setUnitType(value);
+    setPage(1);
+  }
+
+  function updateSort(value: string) {
+    setSort(isListingSort(value) ? value : "newest");
     setPage(1);
   }
 
@@ -131,12 +181,19 @@ export function StoresClient({ data, initialCategory = "all", initialProjectId =
   // Mirror the filters in the URL so the browser Back button, shared links and
   // the store detail page all return to exactly this list.
   useEffect(() => {
-    const url = buildStoresListUrl({ projectId, category, query, page: currentPage });
+    const url = buildStoresListUrl({
+      projectId,
+      category,
+      query,
+      page: currentPage,
+      unitType: isListingView ? activeUnitType : undefined,
+      sort: isListingView ? sort : undefined,
+    });
     if (`${window.location.pathname}${window.location.search}` !== url) {
       window.history.replaceState(window.history.state, "", url);
     }
     rememberStoresList(url);
-  }, [category, currentPage, projectId, query]);
+  }, [activeUnitType, category, currentPage, isListingView, projectId, query, sort]);
 
   function rememberOpenedStore(event: ReactMouseEvent<HTMLElement>) {
     const link = (event.target as HTMLElement).closest("a");
@@ -199,7 +256,7 @@ export function StoresClient({ data, initialCategory = "all", initialProjectId =
             aria-autocomplete="list"
             aria-expanded={isSuggestionOpen && storeSuggestions.length > 0}
             aria-controls="storeSearchSuggestions"
-            placeholder="Tìm gian hàng..."
+            placeholder={isListingView ? "Tìm căn hộ, tòa, loại căn..." : "Tìm gian hàng..."}
             value={query}
             onChange={(event) => updateQuery(event.target.value)}
             onFocus={() => setIsSuggestionOpen(true)}
@@ -310,8 +367,8 @@ export function StoresClient({ data, initialCategory = "all", initialProjectId =
         </div>
       ) : null}
 
-      <div className="chip-row mb-8">
-        {visibleStoreCategories.map((item) => (
+      <div className={`chip-row ${isListingView ? "mb-4" : "mb-8"}`}>
+        {serviceCategories.map((item) => (
           <button
             key={item.id}
             className={`chip ${category === item.id ? "active" : ""}`}
@@ -322,11 +379,63 @@ export function StoresClient({ data, initialCategory = "all", initialProjectId =
             {item.label}
           </button>
         ))}
+        {listingCategories.length ? <span className="mx-1 h-7 w-px shrink-0 self-center bg-masterise-line" aria-hidden /> : null}
+        {listingCategories.map((item) => (
+          <button
+            key={item.id}
+            className={`chip inline-flex items-center gap-1.5 ${category === item.id ? "active" : ""}`}
+            type="button"
+            aria-pressed={category === item.id}
+            onClick={() => updateCategory(item.id)}
+          >
+            {item.id === RENT_CATEGORY_ID ? <KeyRound size={15} aria-hidden /> : <ArrowLeftRight size={15} aria-hidden />}
+            {item.label}
+          </button>
+        ))}
       </div>
+
+      {isListingView ? (
+        <div className="mb-8 grid gap-3 rounded-lg border border-masterise-line bg-white p-4 md:grid-cols-[1fr_auto] md:items-center">
+          <div className="grid gap-2">
+            <p className="text-xs font-semibold uppercase text-masterise-primary">Loại căn</p>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc theo loại căn">
+              {["all", ...unitTypeOptions].map((option) => (
+                <button
+                  key={option}
+                  className={`chip ${activeUnitType === option ? "active" : ""}`}
+                  type="button"
+                  aria-pressed={activeUnitType === option}
+                  onClick={() => updateUnitType(option)}
+                >
+                  {option === "all" ? "Tất cả" : option}
+                </button>
+              ))}
+            </div>
+          </div>
+          <label className="grid gap-2 md:min-w-[220px]">
+            <span className="text-xs font-semibold uppercase text-masterise-primary">Sắp xếp theo giá</span>
+            <span className="filter-field min-h-11 rounded-lg border border-masterise-line">
+              <ArrowDownUp size={17} aria-hidden className="text-masterise-primary" />
+              <select
+                className="filter-input cursor-pointer bg-transparent"
+                aria-label="Sắp xếp tin theo giá"
+                value={sort}
+                onChange={(event) => updateSort(event.target.value)}
+              >
+                {LISTING_SORT_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </span>
+          </label>
+        </div>
+      ) : null}
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm font-semibold text-masterise-muted">
-          Hiển thị {visibleItems.length} / {items.length} kết quả
+          Hiển thị {visibleItems.length} / {results.length} {isListingView ? "tin" : "kết quả"}
         </p>
         {pageCount > 1 ? (
           <p className="text-sm text-masterise-muted">
@@ -348,7 +457,9 @@ export function StoresClient({ data, initialCategory = "all", initialProjectId =
           ))
         ) : (
           <div className="rounded-lg border border-masterise-line bg-white p-6 text-masterise-muted">
-            Không tìm thấy gian hàng hoặc dịch vụ phù hợp.
+            {isListingView
+              ? `Chưa có tin ${category === RENT_CATEGORY_ID ? "cho thuê" : "chuyển nhượng"} phù hợp${projectId === "all" ? "" : " tại dự án này"}.`
+              : "Không tìm thấy gian hàng hoặc dịch vụ phù hợp."}
           </div>
         )}
       </div>
@@ -400,6 +511,11 @@ function subscribeToNothing() {
 
 function getNoRememberedProject() {
   return null;
+}
+
+function listingTime(store: Store) {
+  const time = Date.parse(store.updatedAt || store.createdAt || "");
+  return Number.isFinite(time) ? time : 0;
 }
 
 function storeRating(store: Store) {

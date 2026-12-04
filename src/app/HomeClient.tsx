@@ -1,5 +1,6 @@
 "use client";
 
+import { isListingCategory } from "@/lib/listings";
 import { ArrowRight, Building2, Search, Store } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -62,7 +63,7 @@ export default function HomePage({ initialData = camnangData }: { initialData?: 
   }, [data, query, storeCategories, stores, projects]);
   const filteredStores = useMemo(() => {
     return stores
-      .filter((store) => Boolean(getProjectFromData(data, store.projectId)))
+      .filter((store) => Boolean(getProjectFromData(data, store.projectId)) && !isListingCategory(store.category))
       .sort((a, b) => storeRating(b) - storeRating(a))
       .slice(0, 8);
   }, [data, stores]);

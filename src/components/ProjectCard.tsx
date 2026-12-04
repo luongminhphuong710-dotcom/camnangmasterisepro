@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { isListingCategory } from "@/lib/listings";
 import Image from "next/image";
 import { Info, Store } from "lucide-react";
 import { projects as staticProjects, regionMeta as staticRegionMeta, stores as staticStores } from "@/lib/data";
@@ -13,7 +14,7 @@ type ProjectCardProps = {
 };
 
 export function ProjectCard({ project, regionMeta = staticRegionMeta, stores = staticStores }: ProjectCardProps) {
-  const projectStores = stores.filter((store) => store.projectId === project.id);
+  const projectStores = stores.filter((store) => store.projectId === project.id && !isListingCategory(store.category));
   const displayRegion = regionMeta === staticRegionMeta ? regionLabel(project.region) : regionLabelFromMeta(regionMeta, project.region);
 
   return (

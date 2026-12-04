@@ -24,6 +24,7 @@ import { getSiteData } from "@/lib/runtime-data";
 import { jsonLd, seoMetadata, siteName, siteUrl } from "@/lib/seo";
 import type { Store as StoreItem } from "@/lib/site-types";
 import { getCategoryFromList, getProjectFromData, shortText, slugify } from "@/lib/site-utils";
+import { formatListingArea, formatListingPrice, isListingCategory } from "@/lib/listings";
 
 type StorePageProps = {
   params: Promise<{ id: string }>;
@@ -80,6 +81,16 @@ export default async function StoreDetailPage({ params }: StorePageProps) {
 
   const project = getProjectFromData(data, store.projectId);
   const category = getCategoryFromList(storeCategories, store.category);
+  const isListing = isListingCategory(store.category);
+  const listingFacts = isListing
+    ? [
+        { label: "Loại căn", value: store.unitType },
+        { label: "Diện tích", value: formatListingArea(store.area) },
+        { label: "Nội thất", value: store.furniture },
+        { label: "Hướng ban công", value: store.direction },
+        { label: "Pháp lý", value: store.legalStatus },
+      ].filter((fact): fact is { label: string; value: string } => Boolean(fact.value))
+    : [];
   const cmsStore = store as typeof store & {
     detailContent?: string;
     mapEmbedUrl?: string;
@@ -89,21 +100,28 @@ export default async function StoreDetailPage({ params }: StorePageProps) {
   // Visitors browsing a store care about the project they are in, so related
   // stores come from the same project first (same category, then rating). Only
   // when the project has no other store do we fall back to the same region.
+  // Rental / resale listings only suggest other listings of the same kind, and
+  // shops never suggest listings.
   const byRelevance = (a: StoreItem, b: StoreItem) => {
     const aSameCategory = a.category === store.category ? 0 : 1;
     const bSameCategory = b.category === store.category ? 0 : 1;
     return aSameCategory - bSameCategory || storeRating(b) - storeRating(a);
   };
-  const sameProjectStores = stores.filter((item) => item.id !== store.id && item.projectId === store.projectId).sort(byRelevance);
+  const isRelatedKind = (item: StoreItem) =>
+    item.id !== store.id && (isListing ? item.category === store.category : !isListingCategory(item.category));
+  const sameProjectStores = stores.filter((item) => isRelatedKind(item) && item.projectId === store.projectId).sort(byRelevance);
   const showsSameProject = sameProjectStores.length > 0;
   const relatedStores = (
     showsSameProject
       ? sameProjectStores
       : stores
-          .filter((item) => item.id !== store.id && getProjectFromData(data, item.projectId)?.region === project?.region)
+          .filter((item) => isRelatedKind(item) && getProjectFromData(data, item.projectId)?.region === project?.region)
           .sort(byRelevance)
   ).slice(0, 8);
-  const projectStoresUrl = project ? `/gian-hang?project=${encodeURIComponent(project.id)}` : "/gian-hang";
+  const projectStoresUrl = project
+    ? `/gian-hang?project=${encodeURIComponent(project.id)}${isListing ? `&category=${encodeURIComponent(store.category)}` : ""}`
+    : "/gian-hang";
+  const relatedLabel = isListing ? `tin ${category.label.toLowerCase()}` : "gian hàng";
   const storeImages = "images" in store && Array.isArray(store.images) ? store.images.map(String) : [];
   const gallery = Array.from(new Set([...storeImages, store.image].flatMap((image) => (image ? [String(image)] : []))));
   const address = [store.floor, project?.name, project?.location, project?.city].filter(Boolean).join(", ");
@@ -150,7 +168,7 @@ export default async function StoreDetailPage({ params }: StorePageProps) {
     { href: "#details", label: "Thông tin chi tiết", icon: FileText },
     ...(hasVouchers ? [{ href: "#offers", label: "Ưu đãi", icon: TicketPercent }] : []),
     { href: "#map", label: "Liên hệ", icon: Phone },
-    { href: "#reviews", label: "Đánh giá", icon: Star },
+    ...(isListing ? [] : [{ href: "#reviews", label: "Đánh giá", icon: Star }]),
   ];
   const storeJsonLd = {
     "@context": "https://schema.org",
@@ -161,7 +179,7 @@ export default async function StoreDetailPage({ params }: StorePageProps) {
     url: `${siteUrl}/gian-hang/${store.id}`,
     telephone: store.phone.trim() || undefined,
     address,
-    openingHours: store.hours,
+    openingHours: isListing ? undefined : store.hours,
     aggregateRating:
       displayRating !== null
         ? {
@@ -189,16 +207,30 @@ export default async function StoreDetailPage({ params }: StorePageProps) {
             <h1 className="text-2xl font-semibold leading-[1.22] tracking-normal text-masterise-ink">{store.name}</h1>
             <p className="body-text mt-3 text-sm">{shortDescription}</p>
 
+            {isListing ? <p className="mt-3 text-2xl font-semibold leading-tight text-masterise-primary">{formatListingPrice(store)}</p> : null}
+            {listingFacts.length ? (
+              <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
+                {listingFacts.map((fact) => (
+                  <div key={fact.label} className="rounded-md bg-masterise-surface px-3 py-2">
+                    <dt className="text-xs font-semibold uppercase text-masterise-primary">{fact.label}</dt>
+                    <dd className="mt-0.5 font-semibold text-masterise-ink">{fact.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+
             <div className="mt-5 grid gap-3 text-sm text-masterise-muted">
               <span className="flex items-center gap-2">
                 <MapPin size={17} aria-hidden className="text-masterise-primary" />
-                {store.floor} - {project?.name ?? "Khu vực dự án"}
+                {[store.floor, project?.name ?? "Khu vực dự án"].filter(Boolean).join(" - ")}
               </span>
-              <span className="flex items-center gap-2">
-                <Clock3 size={17} aria-hidden className="text-masterise-primary" />
-                {store.hours}
-              </span>
-              {displayRating !== null ? (
+              {!isListing && store.hours ? (
+                <span className="flex items-center gap-2">
+                  <Clock3 size={17} aria-hidden className="text-masterise-primary" />
+                  {store.hours}
+                </span>
+              ) : null}
+              {!isListing && displayRating !== null ? (
                 <span className="flex items-center gap-2">
                   <Star size={17} aria-hidden className="text-masterise-primary" />
                   {displayRating.toFixed(1)}/5 đánh giá cư dân
@@ -229,6 +261,7 @@ export default async function StoreDetailPage({ params }: StorePageProps) {
               projectName={project?.name}
               categoryId={store.category}
               categoryLabel={category.label}
+              isListing={isListing}
             />
             <StoreHeroGallery images={gallery} storeName={store.name} />
           </div>
@@ -312,9 +345,11 @@ export default async function StoreDetailPage({ params }: StorePageProps) {
             </ContentBlock>
           </div>
 
-          <div id="reviews" className="order-9 scroll-mt-[168px] lg:order-none">
-            <StoreReviewBox initialReviews={displayReviews} storeId={store.id} />
-          </div>
+          {isListing ? null : (
+            <div id="reviews" className="order-9 scroll-mt-[168px] lg:order-none">
+              <StoreReviewBox initialReviews={displayReviews} storeId={store.id} />
+            </div>
+          )}
         </div>
 
         <aside className="hidden h-fit gap-5 lg:sticky lg:top-[96px] lg:grid">
@@ -325,16 +360,30 @@ export default async function StoreDetailPage({ params }: StorePageProps) {
             <h1 className="text-2xl font-semibold leading-[1.22] tracking-normal text-masterise-ink">{store.name}</h1>
             <p className="body-text mt-3 text-sm">{shortDescription}</p>
 
+            {isListing ? <p className="mt-3 text-2xl font-semibold leading-tight text-masterise-primary">{formatListingPrice(store)}</p> : null}
+            {listingFacts.length ? (
+              <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
+                {listingFacts.map((fact) => (
+                  <div key={fact.label} className="rounded-md bg-masterise-surface px-3 py-2">
+                    <dt className="text-xs font-semibold uppercase text-masterise-primary">{fact.label}</dt>
+                    <dd className="mt-0.5 font-semibold text-masterise-ink">{fact.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+
             <div className="mt-5 grid gap-3 text-sm text-masterise-muted">
               <span className="flex items-center gap-2">
                 <MapPin size={17} aria-hidden className="text-masterise-primary" />
-                {store.floor} - {project?.name ?? "Khu vực dự án"}
+                {[store.floor, project?.name ?? "Khu vực dự án"].filter(Boolean).join(" - ")}
               </span>
-              <span className="flex items-center gap-2">
-                <Clock3 size={17} aria-hidden className="text-masterise-primary" />
-                {store.hours}
-              </span>
-              {displayRating !== null ? (
+              {!isListing && store.hours ? (
+                <span className="flex items-center gap-2">
+                  <Clock3 size={17} aria-hidden className="text-masterise-primary" />
+                  {store.hours}
+                </span>
+              ) : null}
+              {!isListing && displayRating !== null ? (
                 <span className="flex items-center gap-2">
                   <Star size={17} aria-hidden className="text-masterise-primary" />
                   {displayRating.toFixed(1)}/5 đánh giá cư dân
@@ -364,11 +413,11 @@ export default async function StoreDetailPage({ params }: StorePageProps) {
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xl font-semibold uppercase tracking-normal text-masterise-primary">
               <Building2 size={22} aria-hidden className="shrink-0" />
-              {showsSameProject && project ? `Gian hàng khác tại ${project.name}` : "Gian hàng cùng khu vực"}
+              {showsSameProject && project ? `${isListing ? category.label : "Gian hàng"} khác tại ${project.name}` : `${isListing ? `Tin ${category.label.toLowerCase()}` : "Gian hàng"} cùng khu vực`}
             </div>
             {showsSameProject && project ? (
               <Link className="secondary-button" href={projectStoresUrl}>
-                Xem tất cả gian hàng tại {project.name}
+                Xem tất cả {relatedLabel} tại {project.name}
               </Link>
             ) : null}
           </div>

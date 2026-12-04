@@ -1,4 +1,5 @@
 import type { Project, RegionMeta, SiteData, Store, StoreCategory } from "@/lib/site-types";
+import { isListingCategory } from "@/lib/listings";
 
 export const projectCoordinates: Record<string, { lat: number; lng: number }> = {
   "masteri-grand-coast": { lat: 20.9689, lng: 105.9872 },
@@ -25,8 +26,9 @@ export function getCategoryFromList(categories: readonly StoreCategory[], catego
   return categories.find((category) => category.id === categoryId) ?? categories[0] ?? { id: "all", label: "Tất cả" };
 }
 
+/** Shops and services of a project (rental / resale listings excluded). */
 export function storesForProjectFromData(data: Pick<SiteData, "stores">, projectId: string): Store[] {
-  return data.stores.filter((store) => store.projectId.trim() === projectId.trim());
+  return data.stores.filter((store) => store.projectId.trim() === projectId.trim() && !isListingCategory(store.category));
 }
 
 export function regionLabelFromMeta(regionMeta: RegionMeta, region: string): string {
