@@ -47,6 +47,7 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "photo.znews.vn" },
       { protocol: "https", hostname: "mekongasean.vn" },
       { protocol: "https", hostname: "cdn2.tuoitre.vn" },
+      { protocol: "https", hostname: "dddn.1cdn.vn" },
     ],
   },
 };
