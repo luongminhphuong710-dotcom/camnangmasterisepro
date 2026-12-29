@@ -405,10 +405,16 @@ export function StoresClient({ data, initialCategory = "all", initialProjectId =
             <p className="body-text mt-1 text-sm">Chưa thấy căn phù hợp? Để lại nhu cầu, Cẩm nang Masterise sẽ tìm và kết nối giúp bạn.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <a className="primary-button" href={CONSIGN_APARTMENT_URL} target="_blank" rel="noreferrer">
+            <Link
+              className="primary-button"
+              href={`${CONSIGN_APARTMENT_URL}?${new URLSearchParams({
+                type: category,
+                ...(projectId === "all" ? {} : { project: projectId }),
+              }).toString()}`}
+            >
               <Building2 size={16} aria-hidden />
-              Ký gửi căn hộ
-            </a>
+              Đăng tin ký gửi
+            </Link>
             <ListingLeadDialog
               triggerClassName="secondary-button"
               triggerLabel={

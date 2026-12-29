@@ -6,13 +6,16 @@ import { uploadCmsImage } from "@/lib/cloudinary";
 import { db } from "@/lib/db/client";
 import { ensureStoreListingColumns } from "@/lib/db/listing-columns";
 import { listLeadsAfter } from "@/lib/db/listing-leads";
+import { listSubmissionsAfter } from "@/lib/db/listing-submissions";
 import {
   LISTING_CATEGORIES,
   LISTING_DIRECTION_OPTIONS,
   LISTING_FURNITURE_OPTIONS,
   LISTING_UNIT_TYPES,
   formatListingPrice,
+  consignSubmissionCode,
   isListingCategory,
+  parseVnAmount,
 } from "@/lib/listings";
 import { projects, siteSettings, storeCategories, stores } from "@/lib/db/schema";
 import { normalize, slugify } from "@/lib/site-utils";
@@ -59,8 +62,6 @@ type StoreInput = {
   } | null;
 };
 
-const CONSIGN_FORM_SETTING = "bds-consign-form-url";
-
 type Marker = { storeId?: string; publishedAt?: string };
 type StoreVoucherRow = { code: string; title?: string; description: string; expires: string; redeemCount?: number };
 
@@ -72,6 +73,7 @@ export async function GET(request: NextRequest) {
     if (action === "options") return json(await loadOptions());
     if (action === "list") return json(await listStores());
     if (action === "leads") return json(await loadLeads(request));
+    if (action === "submissions") return json(await loadSubmissions(request));
     throw statusError("Action không hợp lệ.", 404);
   } catch (error) {
     return errorResponse(error);
@@ -88,7 +90,6 @@ export async function POST(request: NextRequest) {
     if (action === "unpublish") return await handleUnpublish(request);
     if (action === "options") return json(await loadOptions());
     if (action === "list") return json(await listStores());
-    if (action === "consign-form") return await handleConsignForm(request);
     throw statusError("Action không hợp lệ.", 404);
   } catch (error) {
     return errorResponse(error);
@@ -123,18 +124,39 @@ async function loadLeads(request: NextRequest) {
   };
 }
 
-// The BĐS Apps Script reports the consignment Form link once it has created the
-// Form; /ky-gui-can-ho redirects there.
-async function handleConsignForm(request: NextRequest) {
-  const body = (await request.json()) as { url?: unknown };
-  const url = safeUrl(cleanText(body.url, 500));
-  if (!/^https:\/\/(forms\.gle|docs\.google\.com\/forms)\//.test(url)) throw statusError("Link Form không hợp lệ.", 400);
-  const now = new Date().toISOString();
-  await db
-    .insert(siteSettings)
-    .values({ key: CONSIGN_FORM_SETTING, value: { url }, updatedAt: now })
-    .onConflictDoUpdate({ target: siteSettings.key, set: { value: { url }, updatedAt: now } });
-  return json({ ok: true, url });
+// Apartments owners posted on /ky-gui-can-ho, oldest first, after the last
+// sequence number the BĐS Apps Script has already copied into "Nguồn hàng".
+async function loadSubmissions(request: NextRequest) {
+  const after = Math.max(0, Number.parseInt(request.nextUrl.searchParams.get("after") || "0", 10) || 0);
+  const rows = await listSubmissionsAfter(after);
+  return {
+    submissions: rows.map((row) => ({
+      seq: Number(row.seq),
+      code: consignSubmissionCode(Number(row.seq)),
+      createdAt: toIso(String(row.created_at)),
+      category: row.category === LISTING_CATEGORIES[0].id ? "Cho thuê" : "Chuyển nhượng",
+      projectId: row.project_id || "",
+      projectName: row.project_name || "",
+      floor: row.floor || "",
+      unitCode: row.unit_code || "",
+      unitType: row.unit_type || "",
+      area: row.area ?? null,
+      price: row.price ?? null,
+      priceRaw: row.price_raw || "",
+      priceLabel: row.price ? formatListingPrice({ category: row.category, price: row.price }) : "",
+      furniture: row.furniture || "",
+      direction: row.direction || "",
+      legalStatus: row.legal_status || "",
+      title: row.title || "",
+      description: row.description || "",
+      images: Array.isArray(row.images) ? row.images.map(String) : [],
+      ownerName: row.owner_name,
+      ownerPhone: row.owner_phone,
+      ownerEmail: row.owner_email || "",
+      ownerRole: row.owner_role || "",
+      contactTime: row.contact_time || "",
+    })),
+  };
 }
 
 async function loadOptions() {
@@ -467,20 +489,6 @@ function listingValues(value: StoreInput["listing"]) {
     direction: pick(input.direction, LISTING_DIRECTION_OPTIONS),
     legalStatus: cleanText(input.legalStatus, 200) || null,
   };
-}
-
-function parseVnAmount(raw: unknown, isMoney: boolean) {
-  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0 ? raw : null;
-  const text = normalize(cleanText(raw, 60)).replace(/\s+/g, "");
-  if (!text) return null;
-  const unit = isMoney ? (/ty/.test(text) ? 1_000_000_000 : /trieu|tr\b|tr$/.test(text) ? 1_000_000 : 1) : 1;
-  const numberPart = text.match(/\d[\d.,]*/)?.[0] || "";
-  const plain = /^\d{1,3}([.,]\d{3})+$/.test(numberPart)
-    ? numberPart.replace(/[.,]/g, "")
-    : numberPart.replace(",", ".");
-  const number = Number(plain) * unit;
-  if (!Number.isFinite(number) || number <= 0) return null;
-  return isMoney ? Math.round(number) : Math.round(number * 10) / 10;
 }
 
 function resolveListingDetail(existingHtml: string, detail: string) {

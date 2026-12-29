@@ -1,11 +1,11 @@
-import crypto from "node:crypto";
 import { eq } from "drizzle-orm";
-import { NextResponse, type NextRequest } from "next/server";
+import { type NextRequest } from "next/server";
 import { db } from "@/lib/db/client";
 import { ensureStoreListingColumns } from "@/lib/db/listing-columns";
 import { countRecentLeadsFromIp, hasRecentDuplicateLead, insertListingLead } from "@/lib/db/listing-leads";
 import { projects, stores } from "@/lib/db/schema";
 import { isListingCategory, LISTING_UNIT_TYPES, RENT_CATEGORY_ID } from "@/lib/listings";
+import { cleanLine, hashIp, noStoreJson, normalizePhone } from "@/lib/public-form";
 
 // Public endpoint behind the "Nhận thông tin căn này" / "Đăng ký tìm căn" forms
 // on rental and resale listings. Leads are stored in `listing_leads` and pulled
@@ -89,27 +89,10 @@ export async function POST(request: NextRequest) {
   }
 }
 
-// Vietnamese mobile / landline: 0xxxxxxxxx (10–11 digits) or +84 / 84 prefix.
-function normalizePhone(value: string) {
-  let digits = value.replace(/[^\d+]/g, "");
-  if (digits.startsWith("+84")) digits = `0${digits.slice(3)}`;
-  else if (digits.startsWith("84") && digits.length >= 11) digits = `0${digits.slice(2)}`;
-  return /^0\d{9,10}$/.test(digits) ? digits : "";
-}
-
-function hashIp(request: NextRequest) {
-  const ip = (request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip") || "").split(",")[0].trim();
-  if (!ip) return null;
-  return crypto.createHash("sha256").update(`${ip}|${process.env.STORE_SYNC_SECRET || "camnang"}`).digest("hex").slice(0, 32);
-}
-
 function clean(value: unknown, maxLength: number) {
-  return String(value ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, maxLength);
+  return cleanLine(value, maxLength);
 }
 
 function json(body: unknown, status = 200) {
-  return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+  return noStoreJson(body, status);
 }

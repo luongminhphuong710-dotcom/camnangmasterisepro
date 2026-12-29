@@ -1,13 +1,15 @@
 /**
- * Cẩm nang Masterise – BĐS: Ký gửi căn hộ (Nguồn hàng) & Khách hàng
+ * Cẩm nang Masterise – BĐS: Tin ký gửi (Nguồn hàng) & Khách hàng
  *
- * Form "Ký gửi căn hộ"  →  tab "Nguồn hàng" (Chờ duyệt)  →  Trạng thái = OK  →  tin lên web (Cho thuê / Chuyển nhượng)
- * Khách bấm "Nhận thông tin căn này" / "Đăng ký tìm căn" trên web  →  tab "Khách hàng" (mỗi 5 phút)
+ * Chủ nhà đăng tin trên web (camnangmasterise.vn/ky-gui-can-ho, 5 ảnh lưu trên Cloudinary)
+ *   → mỗi 5 phút tin mới vào tab "Nguồn hàng" (Chờ duyệt) + email báo admin
+ *   → admin đổi Trạng thái = OK → tin lên web (Cho thuê / Chuyển nhượng).
+ * Khách bấm "Nhận thông tin căn này" / "Đăng ký tìm căn" trên web → tab "Khách hàng" (mỗi 5 phút) + email.
  *
- * - Chủ nhà gửi Form: thêm dòng "Chờ duyệt" vào "Nguồn hàng" + email báo. SĐT chủ nhà KHÔNG lên web.
- * - Đổi Trạng thái = OK: tải ảnh, đăng/cập nhật tin trên web, ghi link. "Gỡ khỏi web" → gỡ. "Đã giao dịch" → gỡ, giữ trạng thái.
- * - Mỗi 5 phút (pullLeads): lấy khách mới từ web vào "Khách hàng", nối với mã căn, gợi ý căn phù hợp, email báo.
- * - Menu "BĐS" trên Sheet: lấy khách mới ngay, đăng các dòng OK, gợi ý lại căn cho khách đang chọn.
+ * - SĐT chủ nhà, khách chỉ nằm trong Sheet, không lên web.
+ * - "Gỡ khỏi web" → gỡ tin. "Đã giao dịch" → gỡ tin, giữ trạng thái.
+ * - Có thể tự thêm dòng nhập tay (Nguồn: Nhập tay), để trống Mã ký gửi, đổi OK là đăng.
+ * - Menu "BĐS" trên Sheet: lấy tin & khách mới ngay, đăng các dòng OK, gợi ý lại căn cho khách đang chọn.
  *
  * Script gắn với file "Cẩm nang Masterise – BĐS (Nguồn hàng & Khách hàng)" (Tiện ích mở rộng → Apps Script).
  * Cài đặt một lần: dán SYNC_SECRET (giống script Gian hàng), chạy setupBds() và cấp quyền. Xem docs/bds-listings.md.
@@ -16,42 +18,16 @@
 
 var CONFIG = {
   SHEET_ID: '1dRtItn7QIgxOuPgLsdkP5GjAdilwcslPPhaRv64XYYk',
-  FOLDER_ID: '1B3lf-7at78zTn55XvGeslbXZ9aY-6ppW',
   API_BASE: 'https://www.camnangmasterise.vn/api/store-submissions',
+  CONSIGN_PAGE: 'https://www.camnangmasterise.vn/ky-gui-can-ho',
   SYNC_SECRET: '__SECRET__',
   NOTIFY_EMAIL: 'luongminhphuong710@gmail.com',
-  FORM_TITLE: 'Ký gửi căn hộ – Cẩm nang Masterise',
   SOURCE_SHEET: 'Nguồn hàng',
   LEAD_SHEET: 'Khách hàng',
-  RAW_SHEET: 'Dữ liệu Form ký gửi (gốc)',
   GUIDE_SHEET: 'Hướng dẫn',
   MAX_DIRECT_UPLOAD_BYTES: 3.8 * 1024 * 1024
 };
 
-var Q = {
-  TYPE: 'Hình thức',
-  PROJECT: 'Dự án',
-  FLOOR: 'Tòa / tầng',
-  UNIT_CODE: 'Mã căn',
-  UNIT: 'Loại căn',
-  AREA: 'Diện tích (m²)',
-  PRICE: 'Giá mong muốn',
-  FURNITURE: 'Nội thất',
-  DIRECTION: 'Hướng ban công',
-  LEGAL: 'Pháp lý / tình trạng',
-  TITLE: 'Tiêu đề tin',
-  DETAIL: 'Mô tả căn hộ',
-  IMAGES: 'Ảnh căn hộ',
-  IMAGE_LINKS: 'Link ảnh (nếu không tải ảnh lên được)',
-  OWNER: 'Họ tên',
-  OWNER_PHONE: 'Số điện thoại',
-  OWNER_EMAIL: 'Email',
-  ROLE: 'Bạn là',
-  CONTACT_TIME: 'Thời gian liên hệ thuận tiện',
-  CONSENT: 'Xác nhận'
-};
-
-// Tab "Nguồn hàng" (1-based).
 var S = {
   ID: 1, SUBMITTED: 2, STATUS: 3, REVIEW_NOTE: 4, TYPE: 5, PROJECT: 6, FLOOR: 7, UNIT_CODE: 8, UNIT: 9, AREA: 10,
   PRICE: 11, PRICE_RAW: 12, FURNITURE: 13, DIRECTION: 14, LEGAL: 15, TITLE: 16, DETAIL: 17, IMAGES: 18, OWNER: 19,
@@ -85,48 +61,23 @@ var STATUS = {
 var SOURCE_STATUSES = [STATUS.PENDING, STATUS.OK, STATUS.FIX, STATUS.REJECT, STATUS.WORKING, STATUS.DONE, STATUS.ERROR, STATUS.REMOVE, STATUS.REMOVED, STATUS.SOLD];
 var LEAD_STATUSES = ['Mới', 'Đã liên hệ', 'Hẹn xem nhà', 'Đang đàm phán', 'Đã chốt', 'Không phù hợp'];
 
-var FALLBACK = {
-  projectNames: [
-    'Grand Marina, Saigon', 'HaNoi Seasons Garden', 'LUMIÈRE Evergreen', 'LUMIÈRE Midtown', 'LUMIÈRE Orient Pearl',
-    'LUMIÈRE Riverside', 'Lumeire Ocean Crest', 'Masteri An Phú', 'Masteri Centre Point', 'Masteri Cosmo Central',
-    'Masteri Era Landmark', 'Masteri Grand Coast', 'Masteri Lakeside', 'Masteri Rivera Danang', 'Masteri Trinity Square',
-    'Masteri Waterfront', 'Masteri West Heights', 'The Global City'
-  ],
-  types: ['Cho thuê', 'Chuyển nhượng'],
-  unitTypes: ['Studio', '1PN', '1PN+1', '2PN', '2PN+1', '3PN', '4PN', 'Duplex', 'Penthouse', 'Shophouse', 'Nhà phố', 'Biệt thự'],
-  furniture: ['Nhà trống', 'Cơ bản', 'Đầy đủ', 'Cao cấp'],
-  directions: ['Đông', 'Tây', 'Nam', 'Bắc', 'Đông Nam', 'Đông Bắc', 'Tây Nam', 'Tây Bắc']
-};
-
 // ───────────────────────────── Cài đặt ─────────────────────────────
 
 function setupBds() {
   if (CONFIG.SYNC_SECRET === '__SECRET__') throw new Error('Chưa dán SYNC_SECRET (lấy từ script Gian hàng, dòng SYNC_SECRET).');
   var ss = SpreadsheetApp.openById(CONFIG.SHEET_ID);
   ensureSheets_(ss);
-  var options = fetchOptions_();
-  var props = PropertiesService.getScriptProperties();
-
-  var form = getForm_();
-  if (!form) {
-    form = buildForm_(options);
-    props.setProperty('FORM_ID', form.getId());
-    form.setDestination(FormApp.DestinationType.SPREADSHEET, CONFIG.SHEET_ID);
-    DriveApp.getFileById(form.getId()).moveTo(DriveApp.getFolderById(CONFIG.FOLDER_ID));
-    SpreadsheetApp.flush();
-    Utilities.sleep(2000);
-    renameRawSheet_(ss, form);
-  }
-  applyOptions_(form, ss, options);
+  refreshOptions();
   installTriggers_(ss);
-  var formUrl = shortUrl_(form);
-  writeGuideLinks_(ss, form, formUrl);
-  api_('consign-form', { url: formUrl });
-  pullLeads();
-
-  var message = 'Đã cài đặt xong.\nForm ký gửi: ' + formUrl + '\nForm để sửa: ' + form.getEditUrl() +
-    '\nNút "Ký gửi căn hộ" trên web đã trỏ tới Form này.' +
-    '\nCòn 1 bước: mở Form để sửa, thêm câu hỏi "Tải tệp lên" tên đúng "' + Q.IMAGES + '" (không bắt buộc).';
+  var guide = ss.getSheetByName(CONFIG.GUIDE_SHEET);
+  if (guide) {
+    guide.getRange('A3:B4').setValues([
+      ['Trang đăng tin ký gửi (gửi chủ nhà)', CONFIG.CONSIGN_PAGE],
+      ['Đồng bộ với web', 'Đã cài lúc ' + Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy HH:mm') + ' – tin và khách mới về mỗi 5 phút']
+    ]);
+  }
+  syncFromWeb();
+  var message = 'Đã cài đặt xong. Tin ký gửi và khách mới từ web sẽ về Sheet mỗi 5 phút, kèm email báo ' + CONFIG.NOTIFY_EMAIL + '.';
   Logger.log(message);
   return message;
 }
@@ -134,78 +85,10 @@ function setupBds() {
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('BĐS')
-    .addItem('Lấy khách mới từ web ngay', 'pullLeads')
+    .addItem('Lấy tin & khách mới từ web ngay', 'syncFromWeb')
     .addItem('Đăng các dòng OK ngay', 'processPendingRows')
     .addItem('Gợi ý lại căn cho khách đang chọn', 'suggestForSelectedLeads')
     .addToUi();
-}
-
-function getForm_() {
-  var id = PropertiesService.getScriptProperties().getProperty('FORM_ID');
-  if (!id) return null;
-  try { return FormApp.openById(id); } catch (err) { return null; }
-}
-
-function buildForm_(options) {
-  var form = FormApp.create(CONFIG.FORM_TITLE);
-  form.setDescription(
-    'Ký gửi căn hộ cho thuê hoặc chuyển nhượng trên Cẩm nang Masterise (camnangmasterise.vn), miễn phí.\n' +
-    'Ban quản trị duyệt tin trước khi đăng. Số điện thoại của bạn được bảo mật: khách quan tâm sẽ liên hệ qua Cẩm nang Masterise.'
-  );
-  form.setConfirmationMessage('Cảm ơn bạn! Cẩm nang Masterise sẽ liên hệ xác nhận và đăng tin trong thời gian sớm nhất.');
-  form.setCollectEmail(false);
-  form.setAllowResponseEdits(false);
-  form.setShowLinkToRespondAgain(true);
-
-  var phonePattern = FormApp.createTextValidation()
-    .requireTextMatchesPattern('^[0-9 .+()\\-]{9,20}$')
-    .setHelpText('Nhập số điện thoại hợp lệ, ví dụ 0912 345 678')
-    .build();
-  var numberPattern = FormApp.createTextValidation()
-    .requireTextMatchesPattern('^[0-9]+([.,][0-9]+)?$')
-    .setHelpText('Chỉ nhập số, ví dụ 75 hoặc 65,5')
-    .build();
-
-  form.addSectionHeaderItem().setTitle('Thông tin căn hộ').setHelpText('Phần này hiển thị trên web sau khi được duyệt (trừ Mã căn).');
-  form.addMultipleChoiceItem().setTitle(Q.TYPE).setChoiceValues(options.types).setRequired(true);
-  form.addListItem().setTitle(Q.PROJECT).setChoiceValues(options.projectNames).setRequired(true);
-  form.addTextItem().setTitle(Q.FLOOR).setHelpText('Hiển thị trên web. Ví dụ: Tòa M1, tầng trung').setRequired(true);
-  form.addTextItem().setTitle(Q.UNIT_CODE).setHelpText('Chỉ ban quản trị xem, không hiển thị trên web (không bắt buộc).');
-  form.addListItem().setTitle(Q.UNIT).setChoiceValues(options.unitTypes).setRequired(true);
-  form.addTextItem().setTitle(Q.AREA).setValidation(numberPattern).setRequired(true);
-  form.addTextItem().setTitle(Q.PRICE)
-    .setHelpText('Cho thuê: giá mỗi tháng, ví dụ 15 triệu. Chuyển nhượng: tổng giá, ví dụ 5,2 tỷ.').setRequired(true);
-  form.addMultipleChoiceItem().setTitle(Q.FURNITURE).setChoiceValues(options.furniture).setRequired(true);
-  form.addListItem().setTitle(Q.DIRECTION).setChoiceValues(['Chưa rõ'].concat(options.directions));
-  form.addTextItem().setTitle(Q.LEGAL).setHelpText('Ví dụ: Sổ hồng lâu dài, HĐMB, đang có khách thuê đến 03/2027 (không bắt buộc).');
-  form.addTextItem().setTitle(Q.TITLE).setHelpText('Để trống, ban quản trị sẽ đặt tiêu đề.');
-  form.addParagraphTextItem().setTitle(Q.DETAIL).setHelpText('Vị trí trong tòa, view, tiện ích, thời gian xem nhà, điều kiện thuê…').setRequired(true);
-  form.addParagraphTextItem().setTitle(Q.IMAGE_LINKS)
-    .setHelpText('Dán link ảnh Google Drive / Google Photos, mỗi link một dòng (không bắt buộc).');
-
-  form.addSectionHeaderItem().setTitle('Thông tin liên hệ').setHelpText('Chỉ ban quản trị xem, không hiển thị trên web.');
-  form.addTextItem().setTitle(Q.OWNER).setRequired(true);
-  form.addTextItem().setTitle(Q.OWNER_PHONE).setValidation(phonePattern).setRequired(true);
-  form.addTextItem().setTitle(Q.OWNER_EMAIL).setValidation(
-    FormApp.createTextValidation().requireTextIsEmail().setHelpText('Email chưa đúng định dạng').build()
-  );
-  form.addMultipleChoiceItem().setTitle(Q.ROLE).setChoiceValues(['Chủ nhà', 'Người được chủ nhà ủy quyền', 'Môi giới']).setRequired(true);
-  form.addTextItem().setTitle(Q.CONTACT_TIME).setHelpText('Ví dụ: buổi tối sau 19h (không bắt buộc).');
-  form.addCheckboxItem().setTitle(Q.CONSENT)
-    .setChoiceValues(['Tôi xác nhận thông tin trên là đúng và đồng ý để Cẩm nang Masterise đăng tin, lưu thông tin liên hệ để kết nối với khách quan tâm'])
-    .setRequired(true);
-  return form;
-}
-
-function renameRawSheet_(ss, form) {
-  var formId = form.getId();
-  ss.getSheets().forEach(function (sheet) {
-    var url = sheet.getFormUrl();
-    if (url && url.indexOf(formId) !== -1 && sheet.getName() !== CONFIG.RAW_SHEET) {
-      sheet.setName(CONFIG.RAW_SHEET);
-      sheet.setTabColor('#9e9e9e');
-    }
-  });
 }
 
 function ensureSheets_(ss) {
@@ -230,130 +113,113 @@ function ensureSheets_(ss) {
 // Script riêng của file BĐS: xóa và cài lại trigger của chính script này.
 function installTriggers_(ss) {
   ScriptApp.getProjectTriggers().forEach(function (trigger) { ScriptApp.deleteTrigger(trigger); });
-  ScriptApp.newTrigger('onConsignFormSubmit').forSpreadsheet(ss).onFormSubmit().create();
   ScriptApp.newTrigger('onBdsEdit').forSpreadsheet(ss).onEdit().create();
-  ScriptApp.newTrigger('pullLeads').timeBased().everyMinutes(5).create();
+  ScriptApp.newTrigger('syncFromWeb').timeBased().everyMinutes(5).create();
   ScriptApp.newTrigger('processPendingRows').timeBased().everyMinutes(10).create();
   ScriptApp.newTrigger('refreshOptions').timeBased().everyDays(1).atHour(6).create();
 }
 
-function writeGuideLinks_(ss, form, formUrl) {
-  var guide = ss.getSheetByName(CONFIG.GUIDE_SHEET);
-  if (!guide) return;
-  guide.getRange('B3').setValue(formUrl);
-  guide.getRange('B4').setValue(form.getEditUrl());
-}
-
-function shortUrl_(form) {
-  try { return form.shortenFormUrl(form.getPublishedUrl()); } catch (err) { return form.getPublishedUrl(); }
-}
-
-// ───────────────────────── Danh sách chọn ─────────────────────────
-
-function fetchOptions_() {
-  var props = PropertiesService.getScriptProperties();
-  try {
-    var data = api_('options', null, 'get');
-    var projectMap = {};
-    data.projects.forEach(function (p) { projectMap[p.name] = p.id; });
-    props.setProperty('PROJECT_MAP', JSON.stringify(projectMap));
-    var listing = data.listing || {};
-    return {
-      projectNames: data.projects.map(function (p) { return p.name; }),
-      types: (listing.categories || []).map(function (c) { return c.label; }).filter(Boolean).length
-        ? listing.categories.map(function (c) { return c.label; }) : FALLBACK.types,
-      unitTypes: listing.unitTypes || FALLBACK.unitTypes,
-      furniture: listing.furniture || FALLBACK.furniture,
-      directions: listing.directions || FALLBACK.directions
-    };
-  } catch (err) {
-    Logger.log('Không lấy được danh sách từ web, dùng danh sách dự phòng: ' + err);
-    return FALLBACK;
-  }
-}
-
+// Danh sách dự án trên web: map tên → id để đăng tin, và danh sách chọn cột Dự án.
 function refreshOptions() {
-  var form = getForm_();
-  if (!form) return;
-  applyOptions_(form, SpreadsheetApp.openById(CONFIG.SHEET_ID), fetchOptions_());
-}
-
-function applyOptions_(form, ss, options) {
-  form.getItems().forEach(function (item) {
-    var title = item.getTitle();
-    if (title === Q.PROJECT && item.getType() === FormApp.ItemType.LIST) item.asListItem().setChoiceValues(options.projectNames);
-    if (title === Q.UNIT && item.getType() === FormApp.ItemType.LIST) item.asListItem().setChoiceValues(options.unitTypes);
-    if (title === Q.TYPE && item.getType() === FormApp.ItemType.MULTIPLE_CHOICE) item.asMultipleChoiceItem().setChoiceValues(options.types);
-  });
-  var sheet = ss.getSheetByName(CONFIG.SOURCE_SHEET);
+  var data = api_('options', null, 'get');
+  var projectMap = {};
+  data.projects.forEach(function (p) { projectMap[p.name] = p.id; });
+  PropertiesService.getScriptProperties().setProperty('PROJECT_MAP', JSON.stringify(projectMap));
+  var sheet = SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName(CONFIG.SOURCE_SHEET);
   if (sheet) {
     sheet.getRange(2, S.PROJECT, Math.max(sheet.getMaxRows() - 1, 1), 1).setDataValidation(
-      SpreadsheetApp.newDataValidation().requireValueInList(options.projectNames, true).setAllowInvalid(true).build()
+      SpreadsheetApp.newDataValidation().requireValueInList(Object.keys(projectMap).sort(), true).setAllowInvalid(true).build()
     );
   }
 }
 
-// ───────────────────────────── Nhận Form ký gửi ─────────────────────────────
+// ───────────────────────── Đồng bộ từ web ─────────────────────────
 
-function onConsignFormSubmit(e) {
+function syncFromWeb() {
   var lock = LockService.getScriptLock();
-  lock.waitLock(30000);
+  if (!lock.tryLock(20000)) return;
   try {
-    var named = (e && e.namedValues) || {};
-    var get = function (title) { return ((named[title] || [''])[0] || '').toString().trim(); };
-    var sheet = ensureSheets_(SpreadsheetApp.openById(CONFIG.SHEET_ID)).source;
-    var id = nextId_('NEXT_ID', 'BDS-');
-    var images = extractLinks_(get(Q.IMAGES) + '\n' + get(Q.IMAGE_LINKS));
-    var direction = get(Q.DIRECTION) === 'Chưa rõ' ? '' : get(Q.DIRECTION);
-
-    var row = new Array(SOURCE_HEADERS.length).fill('');
-    row[S.ID - 1] = id;
-    row[S.SUBMITTED - 1] = new Date();
-    row[S.STATUS - 1] = STATUS.PENDING;
-    row[S.TYPE - 1] = get(Q.TYPE);
-    row[S.PROJECT - 1] = get(Q.PROJECT);
-    row[S.FLOOR - 1] = get(Q.FLOOR);
-    row[S.UNIT_CODE - 1] = asText_(get(Q.UNIT_CODE));
-    row[S.UNIT - 1] = get(Q.UNIT);
-    row[S.AREA - 1] = parseAmount_(get(Q.AREA), false) || get(Q.AREA);
-    row[S.PRICE - 1] = parseAmount_(get(Q.PRICE), true) || '';
-    row[S.PRICE_RAW - 1] = get(Q.PRICE);
-    row[S.FURNITURE - 1] = get(Q.FURNITURE);
-    row[S.DIRECTION - 1] = direction;
-    row[S.LEGAL - 1] = get(Q.LEGAL);
-    row[S.TITLE - 1] = get(Q.TITLE);
-    row[S.DETAIL - 1] = get(Q.DETAIL);
-    row[S.IMAGES - 1] = images.join('\n');
-    row[S.OWNER - 1] = get(Q.OWNER);
-    row[S.OWNER_PHONE - 1] = asText_(get(Q.OWNER_PHONE));
-    row[S.OWNER_EMAIL - 1] = get(Q.OWNER_EMAIL);
-    row[S.ROLE - 1] = get(Q.ROLE);
-    row[S.CONTACT_TIME - 1] = get(Q.CONTACT_TIME);
-    row[S.SOURCE - 1] = 'Form ký gửi';
-    sheet.appendRow(row);
-    var rowIndex = sheet.getLastRow();
-    sheet.getRange(rowIndex, S.SUBMITTED).setNumberFormat('dd/MM/yyyy HH:mm');
-    sheet.getRange(rowIndex, S.PRICE).setNumberFormat('#,##0');
-    if (!row[S.PRICE - 1]) sheet.getRange(rowIndex, S.REVIEW_NOTE).setValue('Chưa đọc được giá, nhập số vào cột Giá (đồng).');
-    sendConsignEmail_(sheet, rowIndex, row, images.length);
+    pullSubmissions_();
+    pullLeads_();
   } finally {
     lock.releaseLock();
   }
 }
 
-function sendConsignEmail_(sheet, rowIndex, row, imageCount) {
-  var link = sheet.getParent().getUrl() + '#gid=' + sheet.getSheetId() + '&range=A' + rowIndex;
-  var lines = [
-    ['Mã', row[S.ID - 1]], ['Hình thức', row[S.TYPE - 1]], ['Dự án', row[S.PROJECT - 1]], ['Tòa / tầng', row[S.FLOOR - 1]],
-    ['Loại căn', row[S.UNIT - 1]], ['Diện tích', row[S.AREA - 1] + ' m²'], ['Giá', row[S.PRICE_RAW - 1]],
-    ['Nội thất', row[S.FURNITURE - 1]], ['Ảnh', imageCount + ' ảnh'],
-    ['Liên hệ', row[S.OWNER - 1] + ' – ' + plain_(row[S.OWNER_PHONE - 1]) + ' (' + row[S.ROLE - 1] + ')']
-  ];
-  sendTableEmail_(
-    '[Cẩm nang] Ký gửi mới chờ duyệt: ' + row[S.TYPE - 1] + ' ' + row[S.UNIT - 1] + ' – ' + row[S.PROJECT - 1],
-    'Có căn hộ mới ký gửi trên Cẩm nang Masterise, đang chờ bạn duyệt.',
-    lines, link, 'Mở dòng để duyệt', 'Sửa tiêu đề, giá, mô tả nếu cần rồi đổi cột <b>Trạng thái</b> thành <b>OK</b> để đăng lên web.'
-  );
+// Tin chủ nhà đăng trên web → dòng "Chờ duyệt" ở Nguồn hàng + email.
+function pullSubmissions_() {
+  var props = PropertiesService.getScriptProperties();
+  var after = Number(props.getProperty('LAST_SUBMISSION_SEQ') || '0');
+  var items = api_('submissions&after=' + after, null, 'get').submissions || [];
+  if (!items.length) return;
+  var sheet = ensureSheets_(SpreadsheetApp.openById(CONFIG.SHEET_ID)).source;
+  var rows = items.map(function (item) {
+    var row = new Array(SOURCE_HEADERS.length).fill('');
+    row[S.ID - 1] = item.code;
+    row[S.SUBMITTED - 1] = item.createdAt ? new Date(item.createdAt) : new Date();
+    row[S.STATUS - 1] = STATUS.PENDING;
+    row[S.TYPE - 1] = item.category;
+    row[S.PROJECT - 1] = item.projectName;
+    row[S.FLOOR - 1] = item.floor;
+    row[S.UNIT_CODE - 1] = asText_(item.unitCode);
+    row[S.UNIT - 1] = item.unitType;
+    row[S.AREA - 1] = item.area || '';
+    row[S.PRICE - 1] = item.price || '';
+    row[S.PRICE_RAW - 1] = item.priceRaw;
+    row[S.FURNITURE - 1] = item.furniture;
+    row[S.DIRECTION - 1] = item.direction;
+    row[S.LEGAL - 1] = item.legalStatus;
+    row[S.TITLE - 1] = item.title;
+    row[S.DETAIL - 1] = item.description;
+    row[S.IMAGES - 1] = (item.images || []).join('\n');
+    row[S.OWNER - 1] = item.ownerName;
+    row[S.OWNER_PHONE - 1] = asText_(item.ownerPhone);
+    row[S.OWNER_EMAIL - 1] = item.ownerEmail;
+    row[S.ROLE - 1] = item.ownerRole;
+    row[S.CONTACT_TIME - 1] = item.contactTime;
+    row[S.SOURCE - 1] = 'Web';
+    return row;
+  });
+  var start = sheet.getLastRow() + 1;
+  sheet.getRange(start, 1, rows.length, SOURCE_HEADERS.length).setValues(rows);
+  sheet.getRange(start, S.SUBMITTED, rows.length, 1).setNumberFormat('dd/MM/yyyy HH:mm');
+  sheet.getRange(start, S.PRICE, rows.length, 1).setNumberFormat('#,##0');
+  props.setProperty('LAST_SUBMISSION_SEQ', String(items[items.length - 1].seq));
+  sendSubmissionsEmail_(sheet, start, items);
+}
+
+function sendSubmissionsEmail_(sheet, startRow, items) {
+  var link = sheet.getParent().getUrl() + '#gid=' + sheet.getSheetId() + '&range=A' + startRow;
+  var blocks = items.map(function (item) {
+    var title = item.title || [item.category, item.unitType, item.projectName].join(' · ');
+    var photos = (item.images || []).map(function (url, i) {
+      var thumb = url.replace('/image/upload/', '/image/upload/c_fill,w_160,h_120/');
+      return '<a href="' + escape_(url) + '"><img src="' + escape_(thumb) + '" width="160" height="120" alt="Ảnh ' + (i + 1) +
+        '" style="border-radius:6px;margin:0 6px 6px 0;object-fit:cover"></a>';
+    }).join('');
+    var facts = [
+      ['Mã', item.code], ['Hình thức', item.category], ['Dự án', item.projectName], ['Tòa / tầng', item.floor],
+      ['Loại căn', item.unitType], ['Diện tích', item.area ? formatNumber_(item.area) + ' m²' : ''],
+      ['Giá', (item.priceLabel || '') + (item.priceRaw ? ' (chủ nhà nhập: ' + item.priceRaw + ')' : '')],
+      ['Nội thất', item.furniture], ['Liên hệ', item.ownerName + ' – ' + item.ownerPhone + ' (' + item.ownerRole + ')']
+    ].map(function (line) {
+      return '<tr><td style="padding:3px 12px 3px 0;color:#666">' + escape_(line[0]) + '</td><td><b>' + escape_(line[1] || '—') + '</b></td></tr>';
+    }).join('');
+    return '<div style="border:1px solid #e5e0d8;border-radius:8px;padding:12px 14px;margin:12px 0">' +
+      '<p style="margin:0 0 8px;font-size:15px"><b>' + escape_(title) + '</b></p><table>' + facts + '</table>' +
+      '<p style="margin:8px 0 4px;color:#555">' + escape_(String(item.description || '').slice(0, 300)) + '</p>' + photos + '</div>';
+  }).join('');
+  MailApp.sendEmail({
+    to: CONFIG.NOTIFY_EMAIL,
+    subject: '[Cẩm nang] ' + items.length + ' tin ký gửi mới chờ duyệt' +
+      (items.length === 1 ? ': ' + items[0].category + ' ' + items[0].unitType + ' – ' + items[0].projectName : ''),
+    htmlBody: '<div style="font-family:Arial,sans-serif;font-size:14px"><p>Có <b>' + items.length +
+      '</b> tin ký gửi mới đăng trên web, đang chờ bạn duyệt.</p>' + blocks +
+      '<p style="margin-top:16px"><a href="' + link + '" style="background:#0b3b60;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none">Mở tab Nguồn hàng để duyệt</a></p>' +
+      '<p style="color:#666">Sửa tiêu đề, giá, mô tả nếu cần rồi đổi cột <b>Trạng thái</b> thành <b>OK</b> để đăng lên web. ' +
+      'Không đăng thì chọn <b>Từ chối</b>.</p></div>',
+    name: 'Cẩm nang Masterise'
+  });
 }
 
 // ───────────────────────────── Duyệt & đăng ─────────────────────────────
@@ -402,7 +268,7 @@ function publishRow_(sheet, rowIndex) {
   SpreadsheetApp.flush();
   try {
     if (!cell(S.ID)) {
-      var newId = nextId_('NEXT_ID', 'BDS-');
+      var newId = nextId_('NEXT_MANUAL_ID', 'BDS-N');
       sheet.getRange(rowIndex, S.ID).setValue(newId);
       shown[S.ID - 1] = newId;
     }
@@ -484,52 +350,47 @@ function shortNote_(unit, area, furniture, detail) {
 
 // ───────────────────────── Khách hàng từ web ─────────────────────────
 
-function pullLeads() {
-  var lock = LockService.getScriptLock();
-  if (!lock.tryLock(20000)) return;
-  try {
-    var props = PropertiesService.getScriptProperties();
-    var after = Number(props.getProperty('LAST_LEAD_SEQ') || '0');
-    var leads = (api_('leads&after=' + after, null, 'get').leads || []);
-    if (!leads.length) return;
+// Khách để lại thông tin trên web → dòng "Mới" ở Khách hàng + email.
+function pullLeads_() {
+  var props = PropertiesService.getScriptProperties();
+  var after = Number(props.getProperty('LAST_LEAD_SEQ') || '0');
+  var leads = (api_('leads&after=' + after, null, 'get').leads || []);
+  if (!leads.length) return;
 
-    var ss = SpreadsheetApp.openById(CONFIG.SHEET_ID);
-    var sheets = ensureSheets_(ss);
-    var sources = readSources_(sheets.source);
-    var codeByWebId = {};
-    sources.forEach(function (item) { if (item.webId) codeByWebId[item.webId] = item.code; });
+  var ss = SpreadsheetApp.openById(CONFIG.SHEET_ID);
+  var sheets = ensureSheets_(ss);
+  var sources = readSources_(sheets.source);
+  var codeByWebId = {};
+  sources.forEach(function (item) { if (item.webId) codeByWebId[item.webId] = item.code; });
 
-    var rows = leads.map(function (lead) {
-      var row = new Array(LEAD_HEADERS.length).fill('');
-      row[L.ID - 1] = nextId_('NEXT_LEAD_ID', 'KH-');
-      row[L.CREATED - 1] = lead.createdAt ? new Date(lead.createdAt) : new Date();
-      row[L.STATUS - 1] = 'Mới';
-      row[L.NAME - 1] = lead.name;
-      row[L.PHONE - 1] = asText_(lead.phone);
-      row[L.NEED - 1] = lead.need;
-      row[L.PROJECT - 1] = lead.projectName;
-      row[L.UNIT - 1] = lead.unitType;
-      row[L.BUDGET - 1] = lead.budget;
-      row[L.MESSAGE - 1] = lead.message;
-      row[L.LISTING_CODE - 1] = lead.storeId ? (codeByWebId[lead.storeId] || ('WEB-' + lead.storeId)) : '';
-      row[L.LISTING_TITLE - 1] = lead.storeName;
-      row[L.LISTING_PRICE - 1] = lead.priceLabel;
-      row[L.LISTING_URL - 1] = lead.storeUrl;
-      row[L.SUGGESTIONS - 1] = suggest_(lead.need, lead.projectName, lead.unitType, row[L.LISTING_CODE - 1], sources);
-      row[L.SOURCE - 1] = lead.storeId ? 'Trang tin (' + (lead.category || 'BĐS') + ')' : 'Form tìm căn trên web';
-      row[L.WEB_SEQ - 1] = lead.seq;
-      return row;
-    });
+  var rows = leads.map(function (lead) {
+    var row = new Array(LEAD_HEADERS.length).fill('');
+    row[L.ID - 1] = nextId_('NEXT_LEAD_ID', 'KH-');
+    row[L.CREATED - 1] = lead.createdAt ? new Date(lead.createdAt) : new Date();
+    row[L.STATUS - 1] = 'Mới';
+    row[L.NAME - 1] = lead.name;
+    row[L.PHONE - 1] = asText_(lead.phone);
+    row[L.NEED - 1] = lead.need;
+    row[L.PROJECT - 1] = lead.projectName;
+    row[L.UNIT - 1] = lead.unitType;
+    row[L.BUDGET - 1] = lead.budget;
+    row[L.MESSAGE - 1] = lead.message;
+    row[L.LISTING_CODE - 1] = lead.storeId ? (codeByWebId[lead.storeId] || ('WEB-' + lead.storeId)) : '';
+    row[L.LISTING_TITLE - 1] = lead.storeName;
+    row[L.LISTING_PRICE - 1] = lead.priceLabel;
+    row[L.LISTING_URL - 1] = lead.storeUrl;
+    row[L.SUGGESTIONS - 1] = suggest_(lead.need, lead.projectName, lead.unitType, row[L.LISTING_CODE - 1], sources);
+    row[L.SOURCE - 1] = lead.storeId ? 'Trang tin (' + (lead.category || 'BĐS') + ')' : 'Form tìm căn trên web';
+    row[L.WEB_SEQ - 1] = lead.seq;
+    return row;
+  });
 
-    var start = sheets.leads.getLastRow() + 1;
-    sheets.leads.getRange(start, 1, rows.length, LEAD_HEADERS.length).setValues(rows);
-    sheets.leads.getRange(start, L.CREATED, rows.length, 1).setNumberFormat('dd/MM/yyyy HH:mm');
-    props.setProperty('LAST_LEAD_SEQ', String(leads[leads.length - 1].seq));
-    updateInterestCounts_(sheets.source, sheets.leads);
-    sendLeadsEmail_(sheets.leads, start, rows);
-  } finally {
-    lock.releaseLock();
-  }
+  var start = sheets.leads.getLastRow() + 1;
+  sheets.leads.getRange(start, 1, rows.length, LEAD_HEADERS.length).setValues(rows);
+  sheets.leads.getRange(start, L.CREATED, rows.length, 1).setNumberFormat('dd/MM/yyyy HH:mm');
+  props.setProperty('LAST_LEAD_SEQ', String(leads[leads.length - 1].seq));
+  updateInterestCounts_(sheets.source, sheets.leads);
+  sendLeadsEmail_(sheets.leads, start, rows);
 }
 
 function readSources_(sheet) {
@@ -719,21 +580,6 @@ function parseResponse_(response) {
   try { data = JSON.parse(text); } catch (err) { data = { message: text.slice(0, 300) }; }
   if (code >= 300) throw new Error(data.message || ('Web trả lỗi HTTP ' + code));
   return data;
-}
-
-function sendTableEmail_(subject, intro, lines, link, buttonLabel, footer) {
-  var table = lines.map(function (line) {
-    return '<tr><td style="padding:4px 12px 4px 0;color:#666">' + escape_(line[0]) + '</td><td style="padding:4px 0"><b>' +
-      escape_(line[1] || '—') + '</b></td></tr>';
-  }).join('');
-  MailApp.sendEmail({
-    to: CONFIG.NOTIFY_EMAIL,
-    subject: subject,
-    htmlBody: '<div style="font-family:Arial,sans-serif;font-size:14px"><p>' + intro + '</p><table>' + table + '</table>' +
-      '<p style="margin-top:16px"><a href="' + link + '" style="background:#0b3b60;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none">' +
-      buttonLabel + '</a></p><p style="color:#666">' + footer + '</p></div>',
-    name: 'Cẩm nang Masterise'
-  });
 }
 
 function notifyError_(id, name, message) {

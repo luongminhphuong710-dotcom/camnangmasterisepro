@@ -93,3 +93,32 @@ export function sortUnitTypes(types: Iterable<string>) {
       return a.localeCompare(b, "vi");
     });
 }
+
+// Reads a price or area typed by a person: "15 triệu" → 15000000, "5,2 tỷ" →
+// 5200000000, "15.000.000" → 15000000, area "65,5" → 65.5. Money is rounded to
+// the đồng, area keeps one decimal. Returns null when nothing usable is found.
+export function parseVnAmount(raw: unknown, isMoney: boolean): number | null {
+  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0 ? raw : null;
+  const text = String(raw ?? "")
+    .slice(0, 60)
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/\s+/g, "");
+  if (!text) return null;
+  const unit = isMoney ? (/ty/.test(text) ? 1_000_000_000 : /trieu|tr\b|tr$/.test(text) ? 1_000_000 : 1) : 1;
+  const numberPart = text.match(/\d[\d.,]*/)?.[0] || "";
+  const plain = /^\d{1,3}([.,]\d{3})+$/.test(numberPart) ? numberPart.replace(/[.,]/g, "") : numberPart.replace(",", ".");
+  const number = Number(plain) * unit;
+  if (!Number.isFinite(number) || number <= 0) return null;
+  return isMoney ? Math.round(number) : Math.round(number * 10) / 10;
+}
+
+// Owner-posted listings (/ky-gui-can-ho): photo limit and the code shown to the
+// owner, which is also the "Mã ký gửi" in the BĐS Sheet.
+export const MAX_CONSIGN_IMAGES = 5;
+
+export function consignSubmissionCode(seq: number) {
+  return `BDS-${String(seq).padStart(4, "0")}`;
+}
